@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>InfraWatchtower — Infrastructure Monitoring</title>
+  <link rel="stylesheet" href="assets/styles.css">
+  <script src="assets/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <button class="menu-button" id="menu-button" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+    <a class="brand" href="#" aria-label="InfraWatch Dashboard">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>Infra<span class="brand-light">Watchtower</span></span>
+    </a>
+    <div class="topbar-right">
+      <span class="live-indicator"><span></span> Running</span>
+      <span class="topbar-divider"></span>
+      <button class="icon-button" id="refresh-button" type="button" aria-label="Refresh data" title="Refresh">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg>
+      </button>
+      <span class="updated-label" id="updated-at">Loading …</span>
+    </div>
+  </header>
+
+  <button class="mobile-nav-backdrop" id="mobile-nav-backdrop" type="button" aria-label="Close menu" hidden></button>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-label">MONITORING</div>
+      <a class="nav-link active" href="#overview" data-page="overview"><span class="nav-icon">▦</span> Overview</a>
+      <a class="nav-link" href="#devices" data-page="overview"><span class="nav-icon">⌘</span> Devices <span class="nav-count" id="nav-device-count">–</span></a>
+      <a class="nav-link" href="#firewall" data-page="firewall"><span class="nav-icon">◈</span> Firewall <span class="nav-count" id="nav-firewall-count">–</span></a>
+      <a class="nav-link" href="#network-map" data-page="network-map"><span class="nav-icon">⌘</span> Network Map</a>
+      <div class="sidebar-label sidebar-label-spaced">SYSTEM</div>
+      <div class="sidebar-info">
+        <div class="sidebar-info-icon">i</div>
+        <p>Device and CrowdSec metrics are transferred regularly via SFTP.</p>
+      </div>
+      <div class="sidebar-footer">
+        <span class="status-dot"></span>
+        <span>Monitoring active</span>
+        <span class="version">v1.0</span>
+      </div>
+    </aside>
+
+    <main class="main-content" id="overview">
+      <div id="overview-page">
+      <section class="page-heading">
+        <div>
+          <div class="eyebrow">INFRASTRUCTURE <span>/</span> MONITORING</div>
+          <h1>Overview</h1>
+          <p class="page-subtitle">Status and utilization of your virtual machines and NAS systems.</p>
+        </div>
+        <button class="button button-outline" id="refresh-button-secondary" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg>
+          Refresh
+        </button>
+      </section>
+
+      <section class="summary-grid" aria-label="Summary">
+        <article class="summary-card">
+          <div class="summary-top"><span class="summary-label">TOTAL DEVICES</span><span class="summary-icon icon-blue">⌘</span></div>
+          <div class="summary-value" id="total-devices">–</div>
+          <div class="summary-foot">VMs and NAS systems</div>
+        </article>
+        <article class="summary-card">
+          <div class="summary-top"><span class="summary-label">ONLINE</span><span class="summary-icon icon-green">✓</span></div>
+          <div class="summary-value" id="online-devices">–</div>
+          <div class="summary-foot"><span class="text-green" id="online-caption">Currently reachable</span></div>
+        </article>
+        <article class="summary-card">
+          <div class="summary-top"><span class="summary-label">AVERAGE CPU</span><span class="summary-icon icon-purple">◉</span></div>
+          <div class="summary-value"><span id="average-cpu">–</span><small>%</small></div>
+          <div class="summary-foot">Across all active devices</div>
+        </article>
+        <article class="summary-card">
+          <div class="summary-top"><span class="summary-label">DOCKER CONTAINER</span><span class="summary-icon icon-orange">⬡</span></div>
+          <div class="summary-value" id="container-count">–</div>
+          <div class="summary-foot"><span class="text-green" id="container-caption">Running</span><span id="stopped-caption"></span></div>
+        </article>
+      </section>
+
+      <section class="devices-section" id="devices">
+        <div class="section-heading">
+          <div>
+            <h2>All Devices</h2>
+            <p>Latest known metric per system</p>
+          </div>
+          <div class="section-tools">
+            <label class="search-box">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+              <input id="device-search" type="search" placeholder="Search devices …" aria-label="Search devices">
+            </label>
+            <span class="device-total" id="device-total">0 devices</span>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>DEVICE</th><th>STATUS</th><th>CPU</th><th>RAM</th><th>STORAGE</th><th>NETWORK (AVG)</th><th>DOCKER</th><th>LAST UPDATE</th></tr>
+            </thead>
+            <tbody id="device-rows">
+              <tr><td colspan="8" class="empty-state">Connecting to the monitoring API …</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-legend">
+          <span><i class="legend-dot green"></i> Online</span>
+          <span><i class="legend-dot yellow"></i> Stale</span>
+          <span><i class="legend-dot red"></i> Offline</span>
+          <span class="legend-note">Status is based on the time of the latest upload.</span>
+        </div>
+      </section>
+      </div>
+
+      <section id="firewall-page" hidden>
+        <section class="page-heading">
+          <div>
+            <div class="eyebrow">INFRASTRUCTURE <span>/</span> SECURITY</div>
+            <h1>Firewall</h1>
+            <p class="page-subtitle">CrowdSec decisions, alerts, and bouncers per firewall host.</p>
+          </div>
+        </section>
+        <section class="summary-grid firewall-summary" aria-label="CrowdSec summary">
+          <article class="summary-card">
+            <div class="summary-top"><span class="summary-label">ACTIVE DECISIONS</span><span class="summary-icon icon-red">!</span></div>
+            <div class="summary-value" id="firewall-decisions">–</div>
+            <div class="summary-foot">Across all firewall hosts</div>
+          </article>
+          <article class="summary-card">
+            <div class="summary-top"><span class="summary-label">ALERTS</span><span class="summary-icon icon-orange">⌁</span></div>
+            <div class="summary-value" id="firewall-alerts">–</div>
+            <div class="summary-foot">Alerts reported by CrowdSec</div>
+          </article>
+          <article class="summary-card">
+            <div class="summary-top"><span class="summary-label">BOUNCER</span><span class="summary-icon icon-green">✓</span></div>
+            <div class="summary-value" id="firewall-bouncers">–</div>
+            <div class="summary-foot">Registered CrowdSec bouncers</div>
+          </article>
+        </section>
+        <section class="devices-section firewall-section">
+          <div class="section-heading">
+            <div><h2>Firewall Hosts</h2><p>Latest CrowdSec metric per host</p></div>
+            <span class="device-total" id="firewall-host-total">0 Hosts</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>HOST</th><th>STATUS</th><th>ACTIVE DECISIONS</th><th>ALERTS</th><th>BOUNCERS</th><th>LAST UPDATE</th></tr></thead>
+              <tbody id="firewall-rows"><tr><td colspan="6" class="empty-state">Loading CrowdSec data …</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="devices-section firewall-section">
+          <div class="section-heading">
+            <div><h2>Active Decisions</h2><p>Summary by CrowdSec scenario; IP addresses are not stored.</p></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>HOST</th><th>SCENARIO</th><th>SCOPE</th><th>DURATION</th></tr></thead>
+              <tbody id="decision-rows"><tr><td colspan="4" class="empty-state">No decisions available.</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <section id="network-map-page" hidden>
+        <section class="page-heading">
+          <div>
+            <div class="eyebrow">INFRASTRUCTURE <span>/</span> TOPOLOGY</div>
+            <h1>Network Map</h1>
+            <p class="page-subtitle">Manually maintained connections between your network devices.</p>
+          </div>
+        </section>
+        <section class="devices-section map-section">
+          <div class="section-heading">
+            <div><h2>Network Topology</h2><p>Lines show the connections defined in the topology file.</p></div>
+            <div class="map-counts"><span class="device-total" id="map-node-count">0 devices</span><span class="device-total" id="map-link-count">0 connections</span></div>
+          </div>
+          <div id="network-map-content" class="network-map-canvas" role="region" aria-label="Network topology">
+            <p class="empty-state">Loading network map …</p>
+          </div>
+          <div class="map-legend" aria-label="Device types">
+            <span><i class="map-legend-dot router"></i>Router</span>
+            <span><i class="map-legend-dot switch"></i>Switch</span>
+            <span><i class="map-legend-dot gateway"></i>Gateway</span>
+            <span><i class="map-legend-dot vpn"></i>VPN</span>
+            <span><i class="map-legend-dot server"></i>Server</span>
+            <span><i class="map-legend-dot firewall"></i>Firewall</span>
+            <span><i class="map-legend-dot nas"></i>NAS</span>
+            <span><i class="map-legend-dot client"></i>Client</span>
+          </div>
+        </section>
+        <p class="map-help">Connections and positions are maintained in <code>server/network_map.json</code>.</p>
+      </section>
+
+      <footer class="page-footer">
+        <span>InfraWatch <span class="footer-separator">·</span> Infrastructure Monitoring</span>
+        <span>Automatically refreshes every 60 seconds</span>
+      </footer>
+    </main>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
