@@ -5,10 +5,6 @@
 
 Monitoring for Linux/Windows VMs, Synology NAS, and CrowdSec firewalls. Devices track CPU, RAM, disk usage, cumulative network counters, and—optionally—Docker containers; a separate CrowdSec collector gathers decisions, alerts, and bouncer activity. The JSON-formatted metrics are transmitted via SFTP, stored centrally in an SQLite database, and displayed through a static HTML/JavaScript dashboard.
 
-## System Architecture
-
-![infrawatchtower system architecture with data flows, Docker containers, dependencies, ports, and database paths](docs/system-architecture.svg)
-
 ## Docker Compose configuration
 
 ```yaml
