@@ -1,8 +1,5 @@
 # InfraWatchtower Server
 
-[![Release](https://img.shields.io/badge/Download-latest-green)](https://github.com/infrawatchtower-/infrawatchtower-server/pkgs/container/infrawatchtower-server/)
-[![License](https://img.shields.io/badge/Licence-MIT-yellow)](LICENSE)
-
 ![Screenshot](docs/dashboard.png)
 ![Screenshot](docs/firewall.png)
 
