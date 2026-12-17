@@ -68,9 +68,8 @@
     const [status, statusClass] = deviceStatus(device);
     const age = formatAge(device.collected_at);
     const disks = Array.isArray(device.disks) ? device.disks : [];
-    const disk = disks.reduce((largest, current) => Number(current.percent) > Number(largest?.percent ?? -1) ? current : largest, null);
-    const diskCell = disk
-      ? `<div class="metric"><div class="metric-head"><span>${percent(disk.percent)}</span><em>${escapeHtml(disk.mountpoint)}</em></div><div class="progress ${progressClass(disk.percent)}"><span style="width:${clamp(disk.percent)}%"></span></div><div class="disk-label">${escapeHtml(formatBytes(disk.used))} / ${escapeHtml(formatBytes(disk.total))}</div></div>`
+    const diskCell = disks.length
+      ? `<div class="disk-metrics">${disks.map((disk) => `<div class="metric disk-metric"><div class="metric-head"><span>${percent(disk.percent)}</span><em>${escapeHtml(disk.mountpoint)}</em></div><div class="progress ${progressClass(disk.percent)}"><span style="width:${clamp(disk.percent)}%"></span></div><div class="disk-label">${escapeHtml(formatBytes(disk.used))} / ${escapeHtml(formatBytes(disk.total))}</div></div>`).join("")}</div>`
       : '<span class="docker-none">No data</span>';
     const dockerCell = device.docker_available
       ? `<strong>${Number(device.containers_running) || 0}</strong> running${Number(device.containers_stopped) ? ` <span class="docker-none">· ${Number(device.containers_stopped)} stopped</span>` : ""}`
