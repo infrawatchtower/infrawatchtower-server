@@ -55,13 +55,14 @@ try {
              FROM collector_keys ORDER BY created_at DESC, id DESC'
         )->fetchAll();
         $geoSettings = $db->query(
-            'SELECT mode, countries_json FROM geo_settings WHERE id = 1'
+            'SELECT enabled, mode, countries_json FROM geo_settings WHERE id = 1'
         )->fetch();
         if (!$geoSettings) {
             throw new RuntimeException('Country policy configuration is unavailable.');
         }
         $policyCountries = json_decode($geoSettings['countries_json'], true, 512, JSON_THROW_ON_ERROR);
-        if (!in_array($geoSettings['mode'], ['allowlist', 'blocklist'], true)
+        if (!in_array((string)$geoSettings['enabled'], ['0', '1'], true)
+            || !in_array($geoSettings['mode'], ['allowlist', 'blocklist'], true)
             || !geo_is_valid_country_list($policyCountries)) {
             throw new RuntimeException('Country policy configuration is invalid.');
         }
@@ -69,6 +70,7 @@ try {
             'username' => $user['username'],
             'keys' => $keys,
             'country_policy' => [
+                'enabled' => (int)$geoSettings['enabled'] === 1,
                 'mode' => $geoSettings['mode'],
                 'countries' => $policyCountries,
             ],
@@ -117,22 +119,29 @@ try {
     }
 
     if ($action === 'set_country_policy') {
+        $enabled = $data['enabled'] ?? null;
         $mode = $data['mode'] ?? null;
         $countries = $data['countries'] ?? null;
-        if (!in_array($mode, ['allowlist', 'blocklist'], true)
+        if (!is_bool($enabled)
+            || !in_array($mode, ['allowlist', 'blocklist'], true)
             || !geo_is_valid_country_list($countries)) {
-            settings_respond(['error' => 'Choose a country policy and provide a valid country list.'], 400);
+            settings_respond(['error' => 'Choose whether to enforce the country policy and provide a valid policy and country list.'], 400);
         }
         $update = $db->prepare(
-            'UPDATE geo_settings SET mode = ?, countries_json = ? WHERE id = 1'
+            'UPDATE geo_settings SET enabled = ?, mode = ?, countries_json = ? WHERE id = 1'
         );
         $update->execute([
+            $enabled ? 1 : 0,
             $mode,
             json_encode(array_values($countries), JSON_THROW_ON_ERROR),
         ]);
         settings_respond([
             'status' => 'saved',
-            'country_policy' => ['mode' => $mode, 'countries' => array_values($countries)],
+            'country_policy' => [
+                'enabled' => $enabled,
+                'mode' => $mode,
+                'countries' => array_values($countries),
+            ],
         ]);
     }
 

@@ -54,11 +54,11 @@ The upload endpoint is `POST /ingest`, accepts `application/json` up to 2 MiB, a
 
 ### Upload geo fence and country policy
 
-By default, the server allows uploads only from Germany (`DE`) and Switzerland (`CH`). In **Settings**, the administrator can choose either an allowlist (accept only selected countries) or a blocklist (reject selected countries and allow the rest). Missing or unknown country codes are always rejected. The policy is stored in the persistent SQLite database.
+The upload geo fence is enabled by default and allows uploads only from Germany (`DE`) and Switzerland (`CH`). In **Settings**, the administrator can choose either an allowlist (accept only selected countries) or a blocklist (reject selected countries and allow the rest), or disable the server-side country check. When disabled, the server does not inspect a country header; collector access keys remain required. This is useful when a trusted upstream proxy, such as Cloudflare or Pangolin, enforces the country policy itself. The enabled state and selected countries are stored in the persistent SQLite database.
 
 The default is `GEOFENCE_COUNTRY_HEADER=HTTP_X_COUNTRY_CODE`, corresponding to the `X-Country-Code` request header. If using Cloudflare, set it to `HTTP_CF_IPCOUNTRY` instead.
 
-The public reverse proxy must determine the country from the client IP and **overwrite**, not pass through, the selected header. Configure the proxy to forward that trusted header unchanged to the server. Keep the server's published HTTP port bound to localhost (or otherwise firewall it to the proxy); if clients can reach the app directly or supply the trusted header themselves, they can spoof the geo fence. Health checks and website requests are not geo-fenced.
+When the server-side geo fence is enabled, the public reverse proxy must determine the country from the client IP and **overwrite**, not pass through, the selected header. Configure the proxy to forward that trusted header unchanged to the server. Keep the server's published HTTP port bound to localhost (or otherwise firewall it to the proxy); if clients can reach the app directly or supply the trusted header themselves, they can spoof the geo fence. Health checks and website requests are not geo-fenced.
 
 ### Network map editor
 

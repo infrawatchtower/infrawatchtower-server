@@ -37,28 +37,31 @@ try {
         ingest_respond(['error' => 'Method not allowed.'], 405);
     }
 
-    $countryHeader = getenv('GEOFENCE_COUNTRY_HEADER') ?: 'HTTP_X_COUNTRY_CODE';
-    if (!in_array($countryHeader, ['HTTP_X_COUNTRY_CODE', 'HTTP_CF_IPCOUNTRY'], true)) {
-        throw new RuntimeException('GEOFENCE_COUNTRY_HEADER must select a supported trusted proxy header.');
-    }
-    $country = strtoupper(trim((string)($_SERVER[$countryHeader] ?? '')));
-    if (!geo_is_known_country_code($country)) {
-        ingest_respond(['error' => 'Upload country could not be determined.'], 403);
-    }
-
     $db = monitor_db();
-    $geoSettings = $db->query('SELECT mode, countries_json FROM geo_settings WHERE id = 1')->fetch();
-    if (!$geoSettings || !in_array($geoSettings['mode'], ['allowlist', 'blocklist'], true)) {
+    $geoSettings = $db->query('SELECT enabled, mode, countries_json FROM geo_settings WHERE id = 1')->fetch();
+    if (!$geoSettings || !in_array((string)$geoSettings['enabled'], ['0', '1'], true)
+        || !in_array($geoSettings['mode'], ['allowlist', 'blocklist'], true)) {
         throw new RuntimeException('Country policy configuration is unavailable or invalid.');
     }
     $countries = json_decode($geoSettings['countries_json'], true, 512, JSON_THROW_ON_ERROR);
     if (!geo_is_valid_country_list($countries)) {
         throw new RuntimeException('Country policy configuration is invalid.');
     }
-    $selected = in_array($country, $countries, true);
-    $countryAllowed = $geoSettings['mode'] === 'allowlist' ? $selected : !$selected;
-    if (!$countryAllowed) {
-        ingest_respond(['error' => 'Upload country is blocked by the server policy.'], 403);
+    if ((int)$geoSettings['enabled'] === 1) {
+        $countryHeader = getenv('GEOFENCE_COUNTRY_HEADER') ?: 'HTTP_X_COUNTRY_CODE';
+        if (!in_array($countryHeader, ['HTTP_X_COUNTRY_CODE', 'HTTP_CF_IPCOUNTRY'], true)) {
+            throw new RuntimeException('GEOFENCE_COUNTRY_HEADER must select a supported trusted proxy header.');
+        }
+        $country = strtoupper(trim((string)($_SERVER[$countryHeader] ?? '')));
+        if (!geo_is_known_country_code($country)) {
+            ingest_respond(['error' => 'Upload country could not be determined.'], 403);
+        }
+
+        $selected = in_array($country, $countries, true);
+        $countryAllowed = $geoSettings['mode'] === 'allowlist' ? $selected : !$selected;
+        if (!$countryAllowed) {
+            ingest_respond(['error' => 'Upload country is blocked by the server policy.'], 403);
+        }
     }
 
     $contentType = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));

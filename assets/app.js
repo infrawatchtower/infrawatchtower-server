@@ -23,6 +23,7 @@
   let mapSaving = false;
   let dashboardStarted = false;
   let dashboardInitialized = false;
+  let countryPolicyEnabled = true;
   let countryPolicyMode = "allowlist";
   let countrySelection = new Set(["DE", "CH"]);
   let countryCodes = [];
@@ -436,12 +437,15 @@
     }
 
     function renderCountryPolicy(policy, codes) {
+      countryPolicyEnabled = policy?.enabled !== false;
       countryPolicyMode = policy?.mode === "blocklist" ? "blocklist" : "allowlist";
       countrySelection = new Set(Array.isArray(policy?.countries) ? policy.countries : []);
       countryCodes = (Array.isArray(codes) ? codes : []).map((code) => ({
         code,
         name: countryNames.of(code) || code
       })).sort((a, b) => a.name.localeCompare(b.name, "en"));
+      document.getElementById("country-policy-enabled").checked = countryPolicyEnabled;
+      document.getElementById("country-policy-controls").disabled = !countryPolicyEnabled;
       document.getElementById("country-policy-mode").value = countryPolicyMode;
       renderCountryOptions();
       updateCountryPolicyHelp();
@@ -461,15 +465,25 @@
     function updateCountryPolicyHelp() {
       const selectedCount = countrySelection.size;
       const selectedLabel = `${selectedCount} ${selectedCount === 1 ? "country" : "countries"} selected`;
-      document.getElementById("country-policy-help").textContent = countryPolicyMode === "allowlist"
-        ? `${selectedLabel}. Uploads from all other countries are blocked.`
-        : `${selectedLabel}. Uploads from all other countries are allowed.`;
+      document.getElementById("country-policy-state").textContent = countryPolicyEnabled
+        ? "Country checks are active for collector uploads."
+        : "Country checks are disabled. Uploads from any country may be accepted, but a valid collector key is still required.";
+      document.getElementById("country-policy-help").textContent = !countryPolicyEnabled
+        ? "Saved country rules will be kept and can be re-enabled later."
+        : countryPolicyMode === "allowlist"
+          ? `${selectedLabel}. Uploads from all other countries are blocked.`
+          : `${selectedLabel}. Uploads from all other countries are allowed.`;
       document.getElementById("country-selection-count").textContent = selectedLabel;
       document.getElementById("country-select-de-ch").textContent = countryPolicyMode === "allowlist"
         ? "Select Germany + Switzerland"
         : "Select Germany + Switzerland to block";
     }
 
+    document.getElementById("country-policy-enabled").addEventListener("change", (event) => {
+      countryPolicyEnabled = event.target.checked;
+      document.getElementById("country-policy-controls").disabled = !countryPolicyEnabled;
+      updateCountryPolicyHelp();
+    });
     document.getElementById("country-policy-mode").addEventListener("change", (event) => {
       if (countryPolicyMode !== event.target.value) {
         countrySelection.clear();
@@ -504,6 +518,7 @@
       try {
         const result = await settingsAction({
           action: "set_country_policy",
+          enabled: countryPolicyEnabled,
           mode: countryPolicyMode,
           countries: [...countrySelection].sort()
         });

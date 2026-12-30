@@ -313,28 +313,36 @@
         </section>
         <section class="devices-section settings-section">
           <div class="section-heading">
-            <div><h2>Upload Geo Fence</h2><p>Choose which countries may upload collector metrics.</p></div>
+            <div><h2>Upload Geo Fence</h2><p>Choose whether the server enforces country rules for collector uploads.</p></div>
           </div>
           <form id="country-policy-form" class="country-policy-form">
-            <label for="country-policy-mode">Policy</label>
-            <select id="country-policy-mode">
-              <option value="allowlist">Allow only selected countries</option>
-              <option value="blocklist">Block selected countries</option>
-            </select>
-            <p class="country-policy-help" id="country-policy-help"></p>
-            <div class="country-picker-tools">
-              <label class="country-search-label" for="country-filter">Find countries</label>
-              <input id="country-filter" type="search" placeholder="Search by name or code">
-              <button class="button button-outline" id="country-select-de-ch" type="button">Select Germany + Switzerland</button>
-              <button class="button button-outline" id="country-clear" type="button">Clear selection</button>
-            </div>
-            <div id="country-options" class="country-options" aria-label="Countries"></div>
+            <label class="country-policy-toggle" for="country-policy-enabled">
+              <input id="country-policy-enabled" type="checkbox">
+              <span>Enforce country policy for collector uploads</span>
+            </label>
+            <p class="country-policy-state" id="country-policy-state"></p>
+            <fieldset id="country-policy-controls" class="country-policy-controls">
+              <legend>Country policy</legend>
+              <label for="country-policy-mode">Policy</label>
+              <select id="country-policy-mode">
+                <option value="allowlist">Allow only selected countries</option>
+                <option value="blocklist">Block selected countries</option>
+              </select>
+              <p class="country-policy-help" id="country-policy-help"></p>
+              <div class="country-picker-tools">
+                <label class="country-search-label" for="country-filter">Find countries</label>
+                <input id="country-filter" type="search" placeholder="Search by name or code">
+                <button class="button button-outline" id="country-select-de-ch" type="button">Select Germany + Switzerland</button>
+                <button class="button button-outline" id="country-clear" type="button">Clear selection</button>
+              </div>
+              <div id="country-options" class="country-options" aria-label="Countries"></div>
+            </fieldset>
             <div class="country-policy-actions">
               <span id="country-selection-count" role="status"></span>
-              <button class="button button-primary" id="country-policy-save" type="submit">Save country policy</button>
+              <button class="button button-primary" id="country-policy-save" type="submit">Save geo fence settings</button>
             </div>
           </form>
-          <p class="settings-policy">The public reverse proxy must overwrite and forward the configured country header. Missing or unknown country codes are always rejected.</p>
+          <p class="settings-policy">When enabled, the public reverse proxy must overwrite and forward the configured country header. When disabled, the server skips country checks; collector access keys are still required. Configure any upstream geo rules separately.</p>
         </section>
         <section class="devices-section settings-section">
           <div class="section-heading">

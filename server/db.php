@@ -106,12 +106,31 @@ function monitor_db(): PDO
             ON collector_keys(host_id);
         CREATE TABLE IF NOT EXISTS geo_settings (
             id INTEGER PRIMARY KEY CHECK (id = 1),
+            enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
             mode TEXT NOT NULL CHECK (mode IN (\'allowlist\', \'blocklist\')),
             countries_json TEXT NOT NULL
         );
         INSERT OR IGNORE INTO geo_settings (id, mode, countries_json)
             VALUES (1, \'allowlist\', \'["DE","CH"]\');'
     );
+
+    $geoColumns = $db->query('PRAGMA table_info(geo_settings)')->fetchAll(PDO::FETCH_COLUMN, 1);
+    if (!in_array('enabled', $geoColumns, true)) {
+        $db->exec('BEGIN IMMEDIATE');
+        try {
+            $geoColumns = $db->query('PRAGMA table_info(geo_settings)')->fetchAll(PDO::FETCH_COLUMN, 1);
+            if (!in_array('enabled', $geoColumns, true)) {
+                $db->exec(
+                    'ALTER TABLE geo_settings
+                     ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))'
+                );
+            }
+            $db->exec('COMMIT');
+        } catch (Throwable $error) {
+            $db->exec('ROLLBACK');
+            throw $error;
+        }
+    }
 
     $authColumns = $db->query('PRAGMA table_info(auth_settings)')->fetchAll(PDO::FETCH_COLUMN, 1);
     $hasInitialAccount = (bool)$db->query('SELECT 1 FROM auth_settings WHERE id = 1')->fetchColumn();
