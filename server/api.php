@@ -2,6 +2,8 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/network_map.php';
+require_once __DIR__ . '/auth_session.php';
 
 function respond(array $data, int $status = 200): never
 {
@@ -25,6 +27,7 @@ try {
     }
 
     $db = monitor_db();
+    auth_require($db);
     if ($endpoint === 'overview') {
         $hostIds = $db->query('SELECT host_id FROM snapshots GROUP BY host_id ORDER BY MIN(hostname)')
             ->fetchAll(PDO::FETCH_COLUMN);
@@ -80,38 +83,32 @@ try {
         respond(['firewalls' => $firewalls, 'generated_at' => gmdate('Y-m-d\TH:i:s+00:00')]);
     }
 
-    if ($endpoint === 'network-map') {
-        $mapPath = __DIR__ . '/network_map.json';
-        $map = json_decode((string)file_get_contents($mapPath), true, 512, JSON_THROW_ON_ERROR);
-        $nodeTypes = ['router', 'switch', 'gateway', 'vpn', 'server', 'firewall', 'client', 'nas'];
-        if (!is_array($map) || !is_array($map['nodes'] ?? null) || !array_is_list($map['nodes'])
-            || !is_array($map['links'] ?? null) || !array_is_list($map['links'])
-            || count($map['nodes']) > 100 || count($map['links']) > 250) {
-            respond(['error' => 'Ungültige Netzwerktopologie in server/network_map.json.'], 500);
-        }
+    if ($endpoint === 'software') {
+        $statement = $db->query(
+            'SELECT s.host_id, s.hostname, s.platform, s.collected_at,
+                    COALESCE(i.scan_status, \'unsupported\') AS software_scan_status,
+                    COALESCE(i.software_json, \'[]\') AS software_json
+             FROM snapshots s
+             JOIN (
+                 SELECT host_id, MAX(collected_at) AS collected_at
+                 FROM snapshots GROUP BY host_id
+             ) latest ON latest.host_id = s.host_id AND latest.collected_at = s.collected_at
+             LEFT JOIN software_inventory i ON i.host_id = s.host_id
+             ORDER BY s.hostname COLLATE NOCASE'
+        );
+        $devices = array_map(static fn(array $row): array => [
+            'host_id' => $row['host_id'],
+            'hostname' => $row['hostname'],
+            'platform' => $row['platform'],
+            'collected_at' => $row['collected_at'],
+            'scan_status' => $row['software_scan_status'],
+            'software' => json_decode($row['software_json'], true, 512, JSON_THROW_ON_ERROR),
+        ], $statement->fetchAll());
+        respond(['devices' => $devices, 'generated_at' => gmdate('Y-m-d\TH:i:s+00:00')]);
+    }
 
-        $nodeIds = [];
-        foreach ($map['nodes'] as $node) {
-            if (!is_array($node) || !is_string($node['id'] ?? null)
-                || !preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $node['id'])
-                || isset($nodeIds[$node['id']])
-                || !is_string($node['label'] ?? null) || trim($node['label']) === ''
-                || !in_array($node['type'] ?? null, $nodeTypes, true)
-                || !is_numeric($node['x'] ?? null) || !is_numeric($node['y'] ?? null)
-                || !is_finite((float)$node['x']) || !is_finite((float)$node['y'])
-                || $node['x'] < 100 || $node['x'] > 900 || $node['y'] < 50 || $node['y'] > 550) {
-                respond(['error' => 'Ungültiger Netzwerkknoten in server/network_map.json.'], 500);
-            }
-            $nodeIds[$node['id']] = true;
-        }
-        foreach ($map['links'] as $link) {
-            if (!is_array($link) || !is_string($link['from'] ?? null) || !isset($nodeIds[$link['from']])
-                || !is_string($link['to'] ?? null) || !isset($nodeIds[$link['to']])
-                || (isset($link['label']) && !is_string($link['label']))) {
-                respond(['error' => 'Ungültige Netzwerkverbindung in server/network_map.json.'], 500);
-            }
-        }
-        respond(['nodes' => $map['nodes'], 'links' => $map['links']]);
+    if ($endpoint === 'network-map') {
+        respond(network_map_load($db));
     }
 
     if (preg_match('~^hosts/([A-Za-z0-9._-]{1,128})/history$~', $endpoint, $matches)) {
@@ -144,7 +141,7 @@ try {
         respond(['error' => 'PHP-Erweiterung PDO_SQLITE fehlt. Installiere php-sqlite3 für dieselbe PHP-Version wie PHP-FPM und starte PHP-FPM neu.'], 500);
     }
     if (str_contains($message, 'unable to open database file') || str_contains($message, 'attempt to write a readonly database')) {
-        respond(['error' => 'SQLite-Datenbank ist nicht beschreibbar. Prüfe MONITOR_DB sowie Schreib- und Gruppenrechte für PHP-FPM und den Importer.'], 500);
+        respond(['error' => 'SQLite-Datenbank ist nicht beschreibbar. Prüfe MONITOR_DB und Schreibrechte für PHP-FPM.'], 500);
     }
     respond(['error' => 'SQLite-Datenbankfehler. Prüfe PHP-FPM-Fehlerlog, MONITOR_DB und Dateirechte.'], 500);
 } catch (Throwable $error) {

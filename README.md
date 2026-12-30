@@ -3,20 +3,22 @@
 ![Screenshot](docs/dashboard.png)
 ![Screenshot](docs/firewall.png)
 
-Monitoring for Linux/Windows VMs, Synology NAS, and CrowdSec firewalls. Devices track CPU, RAM, disk usage, cumulative network counters, and—optionally—Docker containers; a separate CrowdSec collector gathers decisions, alerts, and bouncer activity. The JSON-formatted metrics are transmitted via SFTP, stored centrally in an SQLite database, and displayed through a static HTML/JavaScript dashboard.
+Monitoring for Linux/Windows VMs, Synology NAS, and CrowdSec firewalls. Devices track CPU, RAM, disk usage, cumulative network counters, installed application packages, and—optionally—Docker containers; a separate CrowdSec collector gathers decisions, alerts, and bouncer activity. The collector sends JSON snapshots directly to this server over HTTPS. The server validates and stores metrics and the latest software inventory in SQLite, then displays them through a static HTML/JavaScript dashboard.
 
 ## Docker Compose configuration
 
 ```yaml
 services:
-  infrawatchtower-web:
+  infrawatchtower-server:
     image: ghcr.io/infrawatchtower/infrawatchtower-server:latest
-    container_name: infrawatchtower-web
+    container_name: infrawatchtower-server
     restart: unless-stopped
+    # Keep HTTP private; terminate HTTPS at your reverse proxy.
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     environment:
       MONITOR_DB: /var/lib/infrawatchtower/monitor.db
+      GEOFENCE_COUNTRY_HEADER: HTTP_X_COUNTRY_CODE
     volumes:
       - infrawatchtower-data:/var/lib/infrawatchtower
     healthcheck:
@@ -26,35 +28,45 @@ services:
       start_period: 10s
       retries: 3
 
-  infrawatchtower-importer:
-    image: ghcr.io/infrawatchtower-/infrawatchtower-server:latest
-    container_name: infrawatchtower-importer
-    restart: unless-stopped
-    entrypoint: ["/usr/local/bin/import-loop"]
-    user: www-data
-    environment:
-      MONITOR_DB: /var/lib/infrawatchtower/monitor.db
-      SFTP_HOST: "" # SFTP hostname or IP address
-      SFTP_PORT: 22
-      SFTP_USERNAME: "" # SFTP username
-      SFTP_PASSWORD: "" # SFTP password
-      SFTP_REMOTE_DIR: /monitor
-      IMPORT_INTERVAL_SECONDS: 3600 # Import interval in seconds (1 hour)
-    volumes:
-      - infrawatchtower-data:/var/lib/infrawatchtower
-    depends_on:
-      infrawatchtower-web:
-        condition: service_healthy
-
 volumes:
   infrawatchtower-data:
 ```
 
-The dashboard can then be accessed at `http://<docker-host>:8080`. The import interval is defined in `docker/compose.yaml` under `IMPORT_INTERVAL_SECONDS` (set to one hour by default). The initial import begins as soon as the container starts. You can check the status and import logs using `docker compose ps` and `docker compose logs -f infrawatchtower-importer infrawatchtower-web`.
+The server container serves the dashboard and upload endpoint; no SFTP server or importer container is needed. Put it behind a reverse proxy that provides HTTPS and forwards requests to `127.0.0.1:8080`. Do not expose this HTTP port directly to the internet.
+
+### First start and website access
+
+On first start with a new database, the server creates the `admin` account with a random temporary password and writes the credentials to its log stream once. Retrieve them with:
+
+```sh
+docker compose logs infrawatchtower-server
+```
+
+Find the `InfraWatchtower initial admin credentials` entry, sign in with username `admin` and the logged password, then set a new password when prompted. New passwords must be 12-72 bytes. The initial password is never logged again after the account has been created. Restrict access to Docker logs because they contain this one-time credential. Existing databases and administrator accounts are left unchanged.
+
+Website sessions use Secure, HttpOnly, SameSite=Strict cookies and expire after eight hours of inactivity. Dashboard data, software inventory, map reads/saves, and Settings require sign-in; the container health endpoint remains public.
+
+### Collector access keys
+
+Sign in and open **Settings** to create a key for the collector's exact `HOST_ID`. The plaintext key is shown once; only a password hash is stored by the server. Configure it as the collector's `UPLOAD_TOKEN`, together with `SERVER_URL` and `HOST_ID`. Multiple keys can be created for one host to support rotation; revoke the old key after the collector has moved to the new one. Revocation takes effect immediately.
+
+The upload endpoint is `POST /ingest`, accepts `application/json` up to 2 MiB, and returns `201` for a new snapshot or `200` for a duplicate. Collector tokens are bound to their submitted host ID. The collector accepts only HTTPS URLs and uses normal certificate verification.
+
+### Upload geo fence and country policy
+
+By default, the server allows uploads only from Germany (`DE`) and Switzerland (`CH`). In **Settings**, the administrator can choose either an allowlist (accept only selected countries) or a blocklist (reject selected countries and allow the rest). Missing or unknown country codes are always rejected. The policy is stored in the persistent SQLite database.
+
+The default is `GEOFENCE_COUNTRY_HEADER=HTTP_X_COUNTRY_CODE`, corresponding to the `X-Country-Code` request header. If using Cloudflare, set it to `HTTP_CF_IPCOUNTRY` instead.
+
+The public reverse proxy must determine the country from the client IP and **overwrite**, not pass through, the selected header. Configure the proxy to forward that trusted header unchanged to the server. Keep the server's published HTTP port bound to localhost (or otherwise firewall it to the proxy); if clients can reach the app directly or supply the trusted header themselves, they can spoof the geo fence. Health checks and website requests are not geo-fenced.
+
+### Network map editor
+
+The browser editor supports adding and renaming devices, dragging them on the canvas, connecting or deleting devices, editing connection labels, and saving the map. Map reads and saves use the signed-in website session; there is no separate map-editor token.
 
 ## Configuring the Network Map
 
-The network map displays manually maintained connections; it does not represent automatically detected network flows. Edit the file `/opt/infrawatchtower/server/network_map.json` on the web server. Nodes are defined by a unique ID, a display name, a type, and their position within the diagram (`x`: 100 to 900, `y`: 50 to 550). Connections reference two node IDs; an optional label can be added to each connection. The file initially contains empty lists and does not need to be imported into SQLite. Since the API is unauthenticated, include only information that is appropriate for all website visitors to see.
+The map displays manually maintained connections; it does not represent automatically detected network flows. Edit it from the Network Map page in the browser. The saved topology is stored in the persistent SQLite volume. If `server/network_map.json` exists on first startup, it is used to initialize the map; subsequent edits are stored in SQLite. Nodes have a unique ID, display name, type, and position. Connections reference two node IDs and can have an optional label.
 
 Example structure (replace the nodes and connections with your own topology):
 
@@ -76,15 +88,15 @@ Example structure (replace the nodes and connections with your own topology):
 }
 ```
 
-Supported types: `router`, `switch`, `gateway`, `vpn`, `server`, `firewall`, `client`, `nas`. A maximum of 100 nodes and 250 connections is supported. The map is loaded via `GET /api.php?endpoint=network-map`. When deploying, ensure that `server/network_map.json` is also copied to the web server. On small screens, the diagram can be scrolled horizontally.
+Supported types: `router`, `switch`, `gateway`, `vpn`, `server`, `firewall`, `client`, `nas`. A maximum of 100 nodes and 250 connections is supported. The map is read via `GET /api.php?endpoint=network-map`; browser saves use authenticated `POST /network-map`. On small screens, the diagram can be scrolled horizontally.
 
 ## Safety and Operation
 
-- Set up a dedicated SFTP account with access restricted solely to the upload directory.
-- SFTP host key verification is disabled. This means an active third party could intercept the connection and read or manipulate access credentials or measurement data; use only within a trusted network.
-- The API lacks authentication; restrict Nginx access to an internal network or configure access controls.
-- Store the SQLite file and backups on persistent storage that is writable by both PHP-FPM and the importer.
-- Errors encountered during import or deletion are logged in the systemd journal. Files that are unreadable or invalid are skipped and remain on the SFTP server for further inspection.
+- Protect the upload endpoint with HTTPS at the public reverse proxy. The server's built-in Nginx listens on HTTP for internal proxying; it does not itself configure TLS.
+- Limit request rates at the public reverse proxy, especially for `/auth`, and keep the server's HTTP port private. The upload endpoint enforces JSON content type and a 2 MiB body limit; the map editor endpoint enforces a 128 KiB body limit.
+- Restrict access to container logs during first startup; the one-time administrator password is logged there. Back up the persistent volume because it contains the administrator password hash, collector-key hashes, and monitoring data.
+- Store the SQLite file and backups on persistent storage writable by PHP-FPM.
+- Check service health and logs with `docker compose ps` and `docker compose logs -f infrawatchtower-server`.
 
 ## Disclaimer
 

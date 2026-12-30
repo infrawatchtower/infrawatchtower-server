@@ -9,7 +9,36 @@
   <script src="assets/app.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
+  <section class="auth-screen" id="auth-screen" hidden>
+    <div class="auth-card">
+      <a class="brand auth-brand" href="#" aria-label="InfraWatch Dashboard">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>Infra<span class="brand-light">Watchtower</span></span>
+      </a>
+      <h1 id="auth-title">Sign in</h1>
+      <p class="page-subtitle" id="auth-description">Sign in to view your infrastructure data.</p>
+      <p class="auth-help" id="auth-help">On a new installation, find the one-time administrator credentials in the server container logs.</p>
+      <form id="auth-form">
+        <label for="auth-username">Username</label>
+        <input id="auth-username" name="username" minlength="3" maxlength="64" autocomplete="username" required>
+        <label for="auth-password">Password</label>
+        <input id="auth-password" name="password" type="password" minlength="12" maxlength="72" autocomplete="current-password" required>
+        <p class="auth-error" id="auth-error" role="alert" hidden></p>
+        <button class="button button-primary auth-submit" id="auth-submit" type="submit">Sign in</button>
+      </form>
+      <form id="required-password-form" hidden>
+      <label for="required-current-password">Temporary password from Docker logs</label>
+      <input id="required-current-password" type="password" autocomplete="current-password" required>
+      <label for="required-new-password">New password</label>
+      <input id="required-new-password" type="password" minlength="12" maxlength="72" autocomplete="new-password" required>
+      <label for="required-confirm-password">Confirm new password</label>
+      <input id="required-confirm-password" type="password" minlength="12" maxlength="72" autocomplete="new-password" required>
+      <p class="auth-error" id="required-password-error" role="alert" hidden></p>
+      <button class="button button-primary auth-submit" id="required-password-submit" type="submit">Set new password</button>
+      </form>
+    </div>
+  </section>
+  <header class="topbar" id="topbar" hidden>
     <button class="menu-button" id="menu-button" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
     </button>
@@ -20,6 +49,8 @@
     <div class="topbar-right">
       <span class="live-indicator"><span></span> Running</span>
       <span class="topbar-divider"></span>
+      <span class="topbar-user" id="topbar-username"></span>
+      <button class="text-button" id="logout-button" type="button">Sign out</button>
       <button class="icon-button" id="refresh-button" type="button" aria-label="Refresh data" title="Refresh">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg>
       </button>
@@ -28,17 +59,19 @@
   </header>
 
   <button class="mobile-nav-backdrop" id="mobile-nav-backdrop" type="button" aria-label="Close menu" hidden></button>
-  <div class="app-shell">
+  <div class="app-shell" id="app-shell" hidden>
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-label">MONITORING</div>
       <a class="nav-link active" href="#overview" data-page="overview"><span class="nav-icon">▦</span> Overview</a>
       <a class="nav-link" href="#devices" data-page="overview"><span class="nav-icon">⌘</span> Devices <span class="nav-count" id="nav-device-count">–</span></a>
       <a class="nav-link" href="#firewall" data-page="firewall"><span class="nav-icon">◈</span> Firewall <span class="nav-count" id="nav-firewall-count">–</span></a>
+      <a class="nav-link" href="#software" data-page="software"><span class="nav-icon">▤</span> Software <span class="nav-count" id="nav-software-count">–</span></a>
       <a class="nav-link" href="#network-map" data-page="network-map"><span class="nav-icon">⌘</span> Network Map</a>
+      <a class="nav-link" href="#settings" data-page="settings"><span class="nav-icon">⚙</span> Settings</a>
       <div class="sidebar-label sidebar-label-spaced">SYSTEM</div>
       <div class="sidebar-info">
         <div class="sidebar-info-icon">i</div>
-        <p>Device and CrowdSec metrics are transferred regularly via SFTP.</p>
+        <p>Device and CrowdSec metrics are uploaded securely over HTTPS.</p>
       </div>
       <div class="sidebar-footer">
         <span class="status-dot"></span>
@@ -167,6 +200,49 @@
         </section>
       </section>
 
+      <section id="software-page" hidden>
+        <section class="page-heading">
+          <div>
+            <div class="eyebrow">INFRASTRUCTURE <span>/</span> INVENTORY</div>
+            <h1>Software</h1>
+            <p class="page-subtitle">Installed applications and available package updates by device.</p>
+          </div>
+        </section>
+        <section class="summary-grid software-summary" aria-label="Software summary">
+          <article class="summary-card">
+            <div class="summary-top"><span class="summary-label">INSTALLED PACKAGES</span><span class="summary-icon icon-blue">▤</span></div>
+            <div class="summary-value" id="software-total">–</div>
+            <div class="summary-foot">Across reporting devices</div>
+          </article>
+          <article class="summary-card">
+            <div class="summary-top"><span class="summary-label">UPDATES AVAILABLE</span><span class="summary-icon icon-orange">↑</span></div>
+            <div class="summary-value" id="software-updates">–</div>
+            <div class="summary-foot">From cached APT metadata</div>
+          </article>
+          <article class="summary-card">
+            <div class="summary-top"><span class="summary-label">DEVICES REPORTING</span><span class="summary-icon icon-green">✓</span></div>
+            <div class="summary-value" id="software-devices">–</div>
+            <div class="summary-foot">Linux package inventory</div>
+          </article>
+          <article class="summary-card">
+            <div class="summary-top"><span class="summary-label">UPDATE CHECKS</span><span class="summary-icon icon-purple">◉</span></div>
+            <div class="summary-value" id="software-checks">–</div>
+            <div class="summary-foot">Devices with APT metadata</div>
+          </article>
+        </section>
+        <section class="devices-section">
+          <div class="section-heading">
+            <div><h2>Installed Software</h2><p>Application packages, versions, and update availability per device.</p></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>DEVICE</th><th>APPLICATION / PACKAGE</th><th>INSTALLED VERSION</th><th>LATEST AVAILABLE</th><th>UPDATE STATUS</th></tr></thead>
+              <tbody id="software-rows"><tr><td colspan="5" class="empty-state">Loading software inventory …</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
       <section id="network-map-page" hidden>
         <section class="page-heading">
           <div>
@@ -177,8 +253,16 @@
         </section>
         <section class="devices-section map-section">
           <div class="section-heading">
-            <div><h2>Network Topology</h2><p>Lines show the connections defined in the topology file.</p></div>
+            <div><h2>Network Topology</h2><p>Drag devices to arrange them; add devices and connect them on the canvas.</p></div>
             <div class="map-counts"><span class="device-total" id="map-node-count">0 devices</span><span class="device-total" id="map-link-count">0 connections</span></div>
+          </div>
+          <div class="map-editor-toolbar" role="toolbar" aria-label="Network map editing tools">
+            <button class="button button-outline" id="map-add-node" type="button" disabled>Add device</button>
+            <button class="button button-outline" id="map-connect" type="button" aria-pressed="false" disabled>Connect devices</button>
+            <button class="button button-outline" id="map-edit-link" type="button" disabled>Edit connection</button>
+            <button class="button button-outline" id="map-delete" type="button" disabled>Delete selected</button>
+            <button class="button button-primary" id="map-save" type="button" disabled>Save map</button>
+            <span id="map-editor-status" role="status">Loading map…</span>
           </div>
           <div id="network-map-content" class="network-map-canvas" role="region" aria-label="Network topology">
             <p class="empty-state">Loading network map …</p>
@@ -194,7 +278,76 @@
             <span><i class="map-legend-dot client"></i>Client</span>
           </div>
         </section>
-        <p class="map-help">Connections and positions are maintained in <code>server/network_map.json</code>.</p>
+        <p class="map-help">Use the editing tools to add, move, connect, and remove devices. Saving requires an authenticated website session.</p>
+      </section>
+
+      <section id="settings-page" hidden>
+        <section class="page-heading">
+          <div>
+            <div class="eyebrow">SYSTEM <span>/</span> ADMINISTRATION</div>
+            <h1>Settings</h1>
+            <p class="page-subtitle">Manage collector access keys and your administrator password.</p>
+          </div>
+        </section>
+        <section class="devices-section settings-section">
+          <div class="section-heading">
+            <div><h2>Collector Access Keys</h2><p>Keys are scoped to one host ID and shown only once when created.</p></div>
+          </div>
+          <form id="collector-key-form" class="settings-form">
+            <label for="collector-host-id">Collector host ID</label>
+            <input id="collector-host-id" name="host_id" required maxlength="128" pattern="[A-Za-z0-9._\-]{1,128}" autocomplete="off" placeholder="prod-web-01">
+            <button class="button button-primary" type="submit">Create access key</button>
+          </form>
+          <div id="collector-key-result" class="key-result" hidden>
+            <strong>Copy this key now. It cannot be shown again.</strong>
+            <code id="collector-key-value"></code>
+            <button class="button button-outline" id="copy-collector-key" type="button">Copy key</button>
+            <p>Configure this as <code>UPLOAD_TOKEN</code> for this host's collector.</p>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>HOST ID</th><th>CREATED</th><th>LAST USED</th><th>ACTION</th></tr></thead>
+              <tbody id="collector-key-rows"><tr><td colspan="4" class="empty-state">Loading collector keys …</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="devices-section settings-section">
+          <div class="section-heading">
+            <div><h2>Upload Geo Fence</h2><p>Choose which countries may upload collector metrics.</p></div>
+          </div>
+          <form id="country-policy-form" class="country-policy-form">
+            <label for="country-policy-mode">Policy</label>
+            <select id="country-policy-mode">
+              <option value="allowlist">Allow only selected countries</option>
+              <option value="blocklist">Block selected countries</option>
+            </select>
+            <p class="country-policy-help" id="country-policy-help"></p>
+            <div class="country-picker-tools">
+              <label class="country-search-label" for="country-filter">Find countries</label>
+              <input id="country-filter" type="search" placeholder="Search by name or code">
+              <button class="button button-outline" id="country-select-de-ch" type="button">Select Germany + Switzerland</button>
+              <button class="button button-outline" id="country-clear" type="button">Clear selection</button>
+            </div>
+            <div id="country-options" class="country-options" aria-label="Countries"></div>
+            <div class="country-policy-actions">
+              <span id="country-selection-count" role="status"></span>
+              <button class="button button-primary" id="country-policy-save" type="submit">Save country policy</button>
+            </div>
+          </form>
+          <p class="settings-policy">The public reverse proxy must overwrite and forward the configured country header. Missing or unknown country codes are always rejected.</p>
+        </section>
+        <section class="devices-section settings-section">
+          <div class="section-heading">
+            <div><h2>Change Password</h2><p>Changing your password signs out other active sessions.</p></div>
+          </div>
+          <form id="password-form" class="settings-form password-form">
+            <label for="current-password">Current password</label>
+            <input id="current-password" type="password" autocomplete="current-password" required>
+            <label for="new-password">New password</label>
+            <input id="new-password" type="password" minlength="12" maxlength="72" autocomplete="new-password" required>
+            <button class="button button-primary" type="submit">Update password</button>
+          </form>
+        </section>
       </section>
 
       <footer class="page-footer">
@@ -203,6 +356,24 @@
       </footer>
     </main>
   </div>
+  <dialog id="map-node-dialog" class="map-dialog">
+    <form id="map-node-form">
+      <h2 id="map-dialog-title">Add device</h2>
+      <label for="map-node-label">Device name</label>
+      <input id="map-node-label" name="label" maxlength="128" required autocomplete="off">
+      <label for="map-node-type">Device type</label>
+      <select id="map-node-type" name="type">
+        <option value="router">Router</option><option value="switch">Switch</option>
+        <option value="gateway">Gateway</option><option value="vpn">VPN</option>
+        <option value="server">Server</option><option value="firewall">Firewall</option>
+        <option value="client">Client</option><option value="nas">NAS</option>
+      </select>
+      <div class="map-dialog-actions">
+        <button class="button button-outline" id="map-dialog-cancel" type="button">Cancel</button>
+        <button class="button button-primary" id="map-dialog-save" type="submit">Add device</button>
+      </div>
+    </form>
+  </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

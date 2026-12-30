@@ -9,7 +9,23 @@
   };
   let devices = [];
   let firewalls = [];
+  let softwareDevices = [];
   let networkMapLoaded = false;
+  let networkMap = { nodes: [], links: [] };
+  let mapDirty = false;
+  let mapConnectMode = false;
+  let mapConnectStart = null;
+  let selectedMapNode = null;
+  let selectedMapLink = null;
+  let mapEditNodeId = null;
+  let mapDrag = null;
+  let mapJustDragged = false;
+  let mapSaving = false;
+  let dashboardStarted = false;
+  let dashboardInitialized = false;
+  let countryPolicyMode = "allowlist";
+  let countrySelection = new Set(["DE", "CH"]);
+  let countryCodes = [];
   let toastTimer;
   const nodeTypes = {
     router: ["Router", "↔"],
@@ -21,6 +37,7 @@
     client: ["Client", "●"],
     nas: ["NAS", "▤"]
   };
+  const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
 
   const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -97,7 +114,7 @@
       `${device.hostname} ${device.platform}`.toLocaleLowerCase("en").includes(query));
     document.getElementById("device-total").textContent = `${filtered.length} ${filtered.length === 1 ? "device" : "devices"}`;
     if (!filtered.length) {
-      elements.rows.innerHTML = `<tr><td colspan="8" class="empty-state">${devices.length ? "No matching devices found." : "No metrics available yet. Check the FTP upload and importer."}</td></tr>`;
+      elements.rows.innerHTML = `<tr><td colspan="8" class="empty-state">${devices.length ? "No matching devices found." : "No metrics available yet. Check the collector upload and server logs."}</td></tr>`;
       return;
     }
     elements.rows.innerHTML = filtered.map(renderDevice).join("");
@@ -138,7 +155,7 @@
     const rows = document.getElementById("firewall-rows");
     const decisionRows = document.getElementById("decision-rows");
     if (!firewalls.length) {
-      rows.innerHTML = '<tr><td colspan="6" class="empty-state">No CrowdSec data available yet. Check the CrowdSec collector and importer.</td></tr>';
+      rows.innerHTML = '<tr><td colspan="6" class="empty-state">No CrowdSec data available yet. Check the collector upload and server logs.</td></tr>';
       decisionRows.innerHTML = '<tr><td colspan="4" class="empty-state">No active decisions available.</td></tr>';
       return;
     }
@@ -163,9 +180,84 @@
       : '<tr><td colspan="4" class="empty-state">No active decisions.</td></tr>';
   }
 
+  function renderSoftware(data) {
+    softwareDevices = Array.isArray(data.devices) ? data.devices : [];
+    const packages = softwareDevices.flatMap((device) =>
+      (Array.isArray(device.software) ? device.software : []).map((item) => ({ ...item, device })));
+    const updates = packages.filter((item) => item.update_status === "available").length;
+    const checkedDevices = softwareDevices.filter((device) => device.scan_status === "checked").length;
+    const reportingDevices = softwareDevices.filter((device) =>
+      device.scan_status !== "unsupported" && device.scan_status !== "unavailable").length;
+    document.getElementById("software-total").textContent = packages.length;
+    document.getElementById("software-updates").textContent = updates;
+    document.getElementById("software-devices").textContent = reportingDevices;
+    document.getElementById("software-checks").textContent = checkedDevices;
+    document.getElementById("nav-software-count").textContent = packages.length;
+
+    const rows = document.getElementById("software-rows");
+    if (!softwareDevices.length) {
+      rows.innerHTML = '<tr><td colspan="5" class="empty-state">No software inventory has been received yet.</td></tr>';
+      return;
+    }
+    if (!packages.length) {
+      rows.innerHTML = softwareDevices.map((device) => {
+        const note = device.scan_status === "unsupported"
+          ? "Package inventory is not supported on this device."
+          : device.scan_status === "unavailable"
+            ? "Software inventory could not be read."
+            : "No matching application packages found.";
+        return `<tr><td>${escapeHtml(device.hostname)}</td><td colspan="4" class="software-note">${note}</td></tr>`;
+      }).join("");
+      return;
+    }
+    const emptyDeviceRows = softwareDevices.filter((device) =>
+      !Array.isArray(device.software) || !device.software.length).map((device) => {
+      const note = device.scan_status === "unsupported"
+        ? "Package inventory is not supported on this device."
+        : device.scan_status === "unavailable"
+          ? "Software inventory could not be read."
+          : "No matching application packages found.";
+      return `<tr><td>${escapeHtml(device.hostname)}</td><td colspan="4" class="software-note">${note}</td></tr>`;
+    });
+    rows.innerHTML = [...emptyDeviceRows, ...packages.map(({ device, ...item }) => {
+      const state = item.update_status === "available"
+        ? '<span class="software-update available">Update available</span>'
+        : item.update_status === "up_to_date"
+          ? '<span class="software-update current">Up to date</span>'
+          : '<span class="software-update unknown">Unknown</span>';
+      return `<tr>
+        <td><div class="software-device">${escapeHtml(device.hostname)}<span>${escapeHtml(device.platform || "")}</span></div></td>
+        <td class="software-name">${escapeHtml(item.name)}</td>
+        <td class="software-version">${escapeHtml(item.version)}</td>
+        <td class="software-version">${escapeHtml(item.latest_version || "–")}</td>
+        <td>${state}</td>
+      </tr>`;
+    })].join("");
+  }
+
+  async function refreshSoftware(showMessage = false) {
+    try {
+      const response = await fetch("/api.php?endpoint=software", {
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      if (response.status === 401) showAuthScreen();
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `API responded with HTTP ${response.status}`);
+      renderSoftware(data);
+    } catch (error) {
+      if (!softwareDevices.length) {
+        document.getElementById("software-rows").innerHTML =
+          `<tr><td colspan="5" class="empty-state">Could not load software inventory: ${escapeHtml(error.message)}</td></tr>`;
+      }
+      if (showMessage) showToast(`Could not load software inventory: ${error.message}`, true);
+    }
+  }
+
   async function refreshFirewall(showMessage = false) {
     try {
       const response = await fetch("/api.php?endpoint=firewall", { headers: { Accept: "application/json" }, cache: "no-store" });
+      if (response.status === 401) showAuthScreen();
       let data;
       try {
         data = await response.json();
@@ -189,13 +281,9 @@
     const nodes = Array.isArray(data.nodes) ? data.nodes : [];
     const links = Array.isArray(data.links) ? data.links : [];
     const nodeById = new Map(nodes.map((node) => [node.id, node]));
+    networkMap = { nodes: nodes.map((node) => ({ ...node })), links: links.map((link) => ({ ...link })) };
     document.getElementById("map-node-count").textContent = `${nodes.length} ${nodes.length === 1 ? "device" : "devices"}`;
     document.getElementById("map-link-count").textContent = `${links.length} ${links.length === 1 ? "connection" : "connections"}`;
-    if (!nodes.length) {
-      document.getElementById("network-map-content").innerHTML =
-        '<p class="empty-state">No network nodes have been added. Add devices and connections in <code>server/network_map.json</code>.</p>';
-      return;
-    }
 
     const validNodes = nodes.filter((node) =>
       /^[A-Za-z0-9._-]{1,64}$/.test(node.id)
@@ -224,13 +312,15 @@
       const label = typeof link.label === "string" && link.label
         ? `<text class="map-link-label" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 7}">${escapeHtml(link.label)}</text>`
         : "";
-      return `<g class="map-link"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"></line>${label}</g>`;
+      const selected = selectedMapLink === validLinks.indexOf(link) ? " selected" : "";
+      return `<g class="map-link${selected}" data-link-index="${validLinks.indexOf(link)}"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"></line>${label}</g>`;
     }).join("");
     const shapes = validNodes.map((node) => {
       const [typeLabel, icon] = nodeTypes[node.type];
       const x = Number(node.x);
       const y = Number(node.y);
-      return `<g class="map-node ${node.type}" role="img" aria-label="${escapeHtml(`${node.label}, ${typeLabel}`)}">
+      const selected = selectedMapNode === node.id ? " selected" : "";
+      return `<g class="map-node ${node.type}${selected}" data-node-id="${escapeHtml(node.id)}" tabindex="0" role="button" aria-label="${escapeHtml(`${node.label}, ${typeLabel}`)}">
         <rect x="${x - 90}" y="${y - 34}" width="180" height="68" rx="12"></rect>
         <text class="map-node-icon" x="${x - 68}" y="${y + 6}">${icon}</text>
         <text class="map-node-label" x="${x - 48}" y="${y - 2}">${escapeHtml(node.label)}</text>
@@ -238,21 +328,519 @@
       </g>`;
     }).join("");
     document.getElementById("network-map-content").innerHTML =
-      `<svg class="network-map-svg" viewBox="0 0 1000 600" role="img" aria-label="Network map with ${validNodes.length} nodes and ${validLinks.length} links">${lines}${shapes}</svg>`;
+      `<svg class="network-map-svg" viewBox="0 0 1000 600" role="img" aria-label="Network map with ${validNodes.length} nodes and ${validLinks.length} links">${lines}${shapes}${validNodes.length ? "" : '<text class="map-empty-label" x="500" y="300">Add a device to start your network map</text>'}</svg>`;
+    updateMapEditor();
   }
 
   async function refreshNetworkMap() {
     try {
       const response = await fetch("/api.php?endpoint=network-map", { headers: { Accept: "application/json" }, cache: "no-store" });
+      if (response.status === 401) showAuthScreen();
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || `API antwortet mit HTTP ${response.status}`);
       renderNetworkMap(data);
       networkMapLoaded = true;
+      updateMapEditor();
+      document.getElementById("map-editor-status").textContent = "Drag devices to arrange them.";
     } catch (error) {
       const content = document.getElementById("network-map-content");
       content.innerHTML = `<p class="empty-state">Could not load network topology: ${escapeHtml(error.message)}</p>`;
+      document.getElementById("map-editor-status").textContent = "Map unavailable.";
     }
   }
+
+    let pendingUsername = "";
+
+    function showAuthScreen() {
+      dashboardStarted = false;
+      document.getElementById("collector-key-result").hidden = true;
+      document.getElementById("collector-key-value").textContent = "";
+      document.getElementById("topbar").hidden = true;
+      document.getElementById("app-shell").hidden = true;
+      document.getElementById("auth-screen").hidden = false;
+      document.getElementById("auth-title").textContent = "Sign in";
+      document.getElementById("auth-description").textContent = "Sign in to view your infrastructure data.";
+      document.getElementById("auth-help").hidden = false;
+      document.getElementById("auth-form").hidden = false;
+      document.getElementById("required-password-form").hidden = true;
+      document.getElementById("auth-submit").textContent = "Sign in";
+      document.getElementById("auth-password").value = "";
+      document.getElementById("required-password-form").reset();
+      document.getElementById("auth-error").hidden = true;
+      document.getElementById("auth-error").textContent = "";
+      document.getElementById("auth-username").focus();
+    }
+
+    function showPasswordChangeScreen(username) {
+      pendingUsername = username;
+      dashboardStarted = false;
+      document.getElementById("topbar").hidden = true;
+      document.getElementById("app-shell").hidden = true;
+      document.getElementById("auth-screen").hidden = false;
+      document.getElementById("auth-title").textContent = "Change your temporary password";
+      document.getElementById("auth-description").textContent =
+        "Your administrator account must have a new password before you can access the dashboard.";
+      document.getElementById("auth-help").hidden = true;
+      document.getElementById("auth-form").hidden = true;
+      document.getElementById("required-password-form").hidden = false;
+      document.getElementById("required-password-form").reset();
+      document.getElementById("required-password-error").hidden = true;
+      document.getElementById("required-password-error").textContent = "";
+      document.getElementById("required-current-password").focus();
+    }
+
+    function showDashboard(username) {
+      document.getElementById("auth-screen").hidden = true;
+      document.getElementById("auth-form").hidden = false;
+      document.getElementById("required-password-form").hidden = true;
+      document.getElementById("topbar").hidden = false;
+      document.getElementById("app-shell").hidden = false;
+      document.getElementById("topbar-username").textContent = username;
+      dashboardStarted = true;
+      if (dashboardInitialized) {
+        refresh();
+        return;
+      }
+      dashboardInitialized = true;
+      startDashboard();
+    }
+
+    async function loadSettings() {
+      try {
+        const response = await fetch("/settings", { headers: { Accept: "application/json" }, cache: "no-store" });
+        if (response.status === 401) showAuthScreen();
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || `API responded with HTTP ${response.status}`);
+        renderCollectorKeys(data.keys);
+        renderCountryPolicy(data.country_policy, data.country_codes);
+      } catch (error) {
+        document.getElementById("collector-key-rows").innerHTML =
+          `<tr><td colspan="4" class="empty-state">Could not load collector keys: ${escapeHtml(error.message)}</td></tr>`;
+        showToast(`Could not load settings: ${error.message}`, true);
+      }
+    }
+
+    function renderCollectorKeys(keys) {
+      const rows = document.getElementById("collector-key-rows");
+      const safeKeys = Array.isArray(keys) ? keys : [];
+      rows.innerHTML = safeKeys.length ? safeKeys.map((key) => {
+        const created = new Date(key.created_at);
+        const used = key.last_used_at ? new Date(key.last_used_at) : null;
+        const createdText = Number.isNaN(created.getTime()) ? "Unknown" : created.toLocaleString();
+        const usedText = !used ? "Never" : Number.isNaN(used.getTime()) ? "Unknown" : used.toLocaleString();
+        return `<tr>
+          <td>${escapeHtml(key.host_id)}</td><td>${escapeHtml(createdText)}</td><td>${escapeHtml(usedText)}</td>
+          <td><button class="button button-outline revoke-key" type="button" data-key-id="${Number(key.id)}">Revoke</button></td>
+        </tr>`;
+      }).join("") : '<tr><td colspan="4" class="empty-state">No collector keys have been created.</td></tr>';
+    }
+
+    function renderCountryPolicy(policy, codes) {
+      countryPolicyMode = policy?.mode === "blocklist" ? "blocklist" : "allowlist";
+      countrySelection = new Set(Array.isArray(policy?.countries) ? policy.countries : []);
+      countryCodes = (Array.isArray(codes) ? codes : []).map((code) => ({
+        code,
+        name: countryNames.of(code) || code
+      })).sort((a, b) => a.name.localeCompare(b.name, "en"));
+      document.getElementById("country-policy-mode").value = countryPolicyMode;
+      renderCountryOptions();
+      updateCountryPolicyHelp();
+    }
+
+    function renderCountryOptions() {
+      const filter = document.getElementById("country-filter").value.trim().toLocaleLowerCase("en");
+      const matchingCountries = countryCodes.filter((country) =>
+        `${country.name} ${country.code}`.toLocaleLowerCase("en").includes(filter));
+      document.getElementById("country-options").innerHTML = matchingCountries.map((country) => `
+        <label class="country-option">
+          <input type="checkbox" value="${country.code}"${countrySelection.has(country.code) ? " checked" : ""}>
+          <span>${escapeHtml(country.name)} (${country.code})</span>
+        </label>`).join("") || '<span class="software-note">No matching countries.</span>';
+    }
+
+    function updateCountryPolicyHelp() {
+      const selectedCount = countrySelection.size;
+      const selectedLabel = `${selectedCount} ${selectedCount === 1 ? "country" : "countries"} selected`;
+      document.getElementById("country-policy-help").textContent = countryPolicyMode === "allowlist"
+        ? `${selectedLabel}. Uploads from all other countries are blocked.`
+        : `${selectedLabel}. Uploads from all other countries are allowed.`;
+      document.getElementById("country-selection-count").textContent = selectedLabel;
+      document.getElementById("country-select-de-ch").textContent = countryPolicyMode === "allowlist"
+        ? "Select Germany + Switzerland"
+        : "Select Germany + Switzerland to block";
+    }
+
+    document.getElementById("country-policy-mode").addEventListener("change", (event) => {
+      if (countryPolicyMode !== event.target.value) {
+        countrySelection.clear();
+        renderCountryOptions();
+        showToast("Selection cleared because the policy meaning changed.");
+      }
+      countryPolicyMode = event.target.value;
+      updateCountryPolicyHelp();
+    });
+    document.getElementById("country-filter").addEventListener("input", renderCountryOptions);
+    document.getElementById("country-options").addEventListener("change", (event) => {
+      const checkbox = event.target.closest('input[type="checkbox"]');
+      if (!checkbox) return;
+      if (checkbox.checked) countrySelection.add(checkbox.value);
+      else countrySelection.delete(checkbox.value);
+      updateCountryPolicyHelp();
+    });
+    document.getElementById("country-select-de-ch").addEventListener("click", () => {
+      countrySelection = new Set(["DE", "CH"]);
+      renderCountryOptions();
+      updateCountryPolicyHelp();
+    });
+    document.getElementById("country-clear").addEventListener("click", () => {
+      countrySelection.clear();
+      renderCountryOptions();
+      updateCountryPolicyHelp();
+    });
+    document.getElementById("country-policy-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = document.getElementById("country-policy-save");
+      button.disabled = true;
+      try {
+        const result = await settingsAction({
+          action: "set_country_policy",
+          mode: countryPolicyMode,
+          countries: [...countrySelection].sort()
+        });
+        renderCountryPolicy(result.country_policy, countryCodes.map((country) => country.code));
+        showToast("Upload country policy saved.");
+      } catch (error) {
+        showToast(`Could not save country policy: ${error.message}`, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    async function settingsAction(data) {
+      const response = await fetch("/settings", {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify(data)
+      });
+      if (response.status === 401) showAuthScreen();
+      let result;
+      try { result = await response.json(); } catch { result = {}; }
+      if (!response.ok) throw new Error(result.error || `API responded with HTTP ${response.status}`);
+      return result;
+    }
+
+    document.getElementById("collector-key-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const hostId = document.getElementById("collector-host-id").value.trim();
+      try {
+        const result = await settingsAction({ action: "create_key", host_id: hostId });
+        document.getElementById("collector-key-value").textContent = result.token;
+        document.getElementById("collector-key-result").hidden = false;
+        document.getElementById("collector-host-id").value = "";
+        await loadSettings();
+        showToast(`Access key created for ${result.host_id}.`);
+      } catch (error) {
+        showToast(`Could not create collector key: ${error.message}`, true);
+      }
+    });
+
+    document.getElementById("collector-key-rows").addEventListener("click", async (event) => {
+      const button = event.target.closest(".revoke-key");
+      if (!button) return;
+      if (!window.confirm("Revoke this collector key? The collector will no longer be able to upload.")) return;
+      try {
+        await settingsAction({ action: "revoke_key", id: Number(button.dataset.keyId) });
+        await loadSettings();
+        showToast("Collector key revoked.");
+      } catch (error) {
+        showToast(`Could not revoke collector key: ${error.message}`, true);
+      }
+    });
+
+    document.getElementById("copy-collector-key").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(document.getElementById("collector-key-value").textContent);
+        showToast("Collector key copied.");
+      } catch {
+        showToast("Could not copy the key. Select and copy it manually.", true);
+      }
+    });
+
+    document.getElementById("password-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      try {
+        await settingsAction({
+          action: "change_password",
+          current_password: document.getElementById("current-password").value,
+          new_password: document.getElementById("new-password").value
+        });
+        event.target.reset();
+        showToast("Password updated. Other sessions have been signed out.");
+      } catch (error) {
+        showToast(`Could not update password: ${error.message}`, true);
+      }
+    });
+
+  function updateMapEditor() {
+    const save = document.getElementById("map-save");
+    const connect = document.getElementById("map-connect");
+    const editLink = document.getElementById("map-edit-link");
+    const remove = document.getElementById("map-delete");
+    document.getElementById("map-add-node").disabled = !networkMapLoaded || mapSaving;
+    save.disabled = !networkMapLoaded || !mapDirty || mapSaving;
+    connect.disabled = !networkMapLoaded || mapSaving;
+    connect.classList.toggle("active", mapConnectMode);
+    connect.setAttribute("aria-pressed", String(mapConnectMode));
+    document.getElementById("network-map-content").classList.toggle("connect-mode", mapConnectMode);
+    editLink.disabled = !networkMapLoaded || selectedMapLink === null || mapSaving;
+    remove.disabled = !networkMapLoaded || (selectedMapNode === null && selectedMapLink === null) || mapSaving;
+    if (mapDirty) {
+      document.getElementById("map-editor-status").textContent = "Unsaved changes";
+    } else if (mapConnectMode) {
+      document.getElementById("map-editor-status").textContent =
+        mapConnectStart ? "Choose another device to connect." : "Choose the first device.";
+    } else if (networkMapLoaded) {
+      document.getElementById("map-editor-status").textContent = "Changes saved.";
+    }
+  }
+
+  function markMapChanged() {
+    mapDirty = true;
+    updateMapEditor();
+  }
+
+  function openMapNodeDialog(node = null) {
+    if (!node && networkMap.nodes.length >= 100) {
+      showToast("The map is limited to 100 devices.", true);
+      return;
+    }
+    mapEditNodeId = node ? node.id : null;
+    document.getElementById("map-dialog-title").textContent = node ? "Edit device" : "Add device";
+    document.getElementById("map-dialog-save").textContent = node ? "Save device" : "Add device";
+    document.getElementById("map-node-label").value = node ? node.label : "";
+    document.getElementById("map-node-type").value = node ? node.type : "server";
+    document.getElementById("map-node-dialog").showModal();
+    document.getElementById("map-node-label").focus();
+  }
+
+  function addMapLink(from, to) {
+    if (from === to) {
+      showToast("Choose two different devices.", true);
+      return;
+    }
+    if (networkMap.links.length >= 250) {
+      showToast("The map is limited to 250 connections.", true);
+      return;
+    }
+    const duplicate = networkMap.links.some((link) =>
+      (link.from === from && link.to === to) || (link.from === to && link.to === from));
+    if (duplicate) {
+      showToast("Those devices are already connected.", true);
+      return;
+    }
+    networkMap.links.push({ from, to, label: "" });
+    selectedMapNode = null;
+    selectedMapLink = networkMap.links.length - 1;
+    mapConnectMode = false;
+    mapConnectStart = null;
+    markMapChanged();
+    renderNetworkMap(networkMap);
+  }
+
+  function selectMapNode(id) {
+    selectedMapNode = id;
+    selectedMapLink = null;
+    renderNetworkMap(networkMap);
+  }
+
+  function deleteMapSelection() {
+    if (selectedMapNode !== null) {
+      networkMap.nodes = networkMap.nodes.filter((node) => node.id !== selectedMapNode);
+      networkMap.links = networkMap.links.filter((link) =>
+        link.from !== selectedMapNode && link.to !== selectedMapNode);
+      selectedMapNode = null;
+    } else if (selectedMapLink !== null) {
+      networkMap.links.splice(selectedMapLink, 1);
+      selectedMapLink = null;
+    } else {
+      return;
+    }
+    mapConnectStart = null;
+    markMapChanged();
+    renderNetworkMap(networkMap);
+  }
+
+  async function saveNetworkMap() {
+    const button = document.getElementById("map-save");
+    mapSaving = true;
+    updateMapEditor();
+    document.getElementById("map-editor-status").textContent = "Saving…";
+    try {
+      const response = await fetch("/network-map", {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(networkMap)
+      });
+      if (response.status === 401) showAuthScreen();
+      let data;
+      try {
+        data = await response.json();
+      } catch {
+        data = {};
+      }
+      if (!response.ok) throw new Error(data.error || `API responded with HTTP ${response.status}`);
+      mapDirty = false;
+      renderNetworkMap(data);
+      showToast("Network map saved.");
+    } catch (error) {
+      document.getElementById("map-editor-status").textContent = "Save failed.";
+      showToast(`Could not save network map: ${error.message}`, true);
+    } finally {
+      mapSaving = false;
+      updateMapEditor();
+    }
+  }
+
+  const mapContent = document.getElementById("network-map-content");
+  mapContent.addEventListener("pointerdown", (event) => {
+    if (mapConnectMode) return;
+    const nodeElement = event.target.closest(".map-node");
+    if (!nodeElement) return;
+    selectedMapNode = nodeElement.dataset.nodeId;
+    selectedMapLink = null;
+    const node = networkMap.nodes.find((item) => item.id === selectedMapNode);
+    if (!node) return;
+    mapDrag = {
+      id: node.id,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: Number(node.x),
+      originY: Number(node.y),
+      moved: false
+    };
+    event.preventDefault();
+    mapContent.querySelectorAll(".map-node").forEach((item) =>
+      item.classList.toggle("selected", item.dataset.nodeId === selectedMapNode));
+    mapContent.querySelectorAll(".map-link").forEach((item) => item.classList.remove("selected"));
+    updateMapEditor();
+  });
+  window.addEventListener("pointermove", (event) => {
+    if (!mapDrag) return;
+    if (Math.abs(event.clientX - mapDrag.startX) + Math.abs(event.clientY - mapDrag.startY) > 3) {
+      mapDrag.moved = true;
+    }
+    if (!mapDrag.moved) return;
+    mapJustDragged = true;
+    const svg = document.querySelector(".network-map-svg");
+    const rect = svg.getBoundingClientRect();
+    const dx = (event.clientX - mapDrag.startX) * 1000 / rect.width;
+    const dy = (event.clientY - mapDrag.startY) * 600 / rect.height;
+    const node = networkMap.nodes.find((item) => item.id === mapDrag.id);
+    if (!node) return;
+    node.x = Math.round(Math.max(100, Math.min(900, mapDrag.originX + dx)) / 5) * 5;
+    node.y = Math.round(Math.max(50, Math.min(550, mapDrag.originY + dy)) / 5) * 5;
+    markMapChanged();
+    renderNetworkMap(networkMap);
+  });
+  window.addEventListener("pointerup", () => {
+    const moved = mapDrag?.moved;
+    mapDrag = null;
+    if (moved) setTimeout(() => { mapJustDragged = false; }, 0);
+  });
+  window.addEventListener("pointercancel", () => {
+    mapDrag = null;
+    mapJustDragged = false;
+  });
+  mapContent.addEventListener("click", (event) => {
+    if (mapJustDragged) {
+      mapJustDragged = false;
+      return;
+    }
+    const nodeElement = event.target.closest(".map-node");
+    if (nodeElement) {
+      const id = nodeElement.dataset.nodeId;
+      if (mapConnectMode) {
+        if (!mapConnectStart) {
+          mapConnectStart = id;
+          selectedMapNode = id;
+          renderNetworkMap(networkMap);
+        } else {
+          addMapLink(mapConnectStart, id);
+        }
+      } else {
+        selectMapNode(id);
+      }
+      return;
+    }
+    const linkElement = event.target.closest(".map-link");
+    if (linkElement) {
+      selectedMapLink = Number(linkElement.dataset.linkIndex);
+      selectedMapNode = null;
+      renderNetworkMap(networkMap);
+      return;
+    }
+    selectedMapNode = null;
+    selectedMapLink = null;
+    renderNetworkMap(networkMap);
+  });
+  mapContent.addEventListener("dblclick", (event) => {
+    const nodeElement = event.target.closest(".map-node");
+    if (!nodeElement) return;
+    const node = networkMap.nodes.find((item) => item.id === nodeElement.dataset.nodeId);
+    if (node) openMapNodeDialog(node);
+  });
+
+  document.getElementById("map-add-node").addEventListener("click", () => openMapNodeDialog());
+  document.getElementById("map-node-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const label = document.getElementById("map-node-label").value.trim();
+    const type = document.getElementById("map-node-type").value;
+    if (!label) return;
+    if (mapEditNodeId) {
+      const node = networkMap.nodes.find((item) => item.id === mapEditNodeId);
+      if (node) {
+        node.label = label;
+        node.type = type;
+      }
+    } else {
+      const id = `node-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const position = networkMap.nodes.length;
+      networkMap.nodes.push({
+        id,
+        label,
+        type,
+        x: 180 + (position % 4) * 210,
+        y: 120 + (Math.floor(position / 4) % 3) * 170
+      });
+      selectedMapNode = id;
+      selectedMapLink = null;
+    }
+    document.getElementById("map-node-dialog").close();
+    markMapChanged();
+    renderNetworkMap(networkMap);
+  });
+  document.getElementById("map-dialog-cancel").addEventListener("click", () =>
+    document.getElementById("map-node-dialog").close());
+  document.getElementById("map-connect").addEventListener("click", () => {
+    mapConnectMode = !mapConnectMode;
+    mapConnectStart = null;
+    updateMapEditor();
+  });
+  document.getElementById("map-edit-link").addEventListener("click", () => {
+    if (selectedMapLink === null) return;
+    const link = networkMap.links[selectedMapLink];
+    if (!link) return;
+    const label = window.prompt("Connection label", link.label || "");
+    if (label === null) return;
+    link.label = label.trim().slice(0, 128);
+    markMapChanged();
+    renderNetworkMap(networkMap);
+  });
+  document.getElementById("map-delete").addEventListener("click", deleteMapSelection);
+  document.getElementById("map-save").addEventListener("click", saveNetworkMap);
 
   function responseErrorMessage(error) {
     if (/Endpoint not found|Endpunkt nicht gefunden|HTTP 404/.test(error.message)) {
@@ -265,10 +853,12 @@
   }
 
   async function refresh(showMessage = false) {
+    if (!dashboardStarted) return;
     const buttons = [document.getElementById("refresh-button"), document.getElementById("refresh-button-secondary")];
     buttons.forEach((button) => { button.disabled = true; });
     try {
       const response = await fetch("/api.php?endpoint=overview", { headers: { Accept: "application/json" }, cache: "no-store" });
+      if (response.status === 401) showAuthScreen();
       let data;
       try {
         data = await response.json();
@@ -280,26 +870,36 @@
       document.getElementById("updated-at").textContent = `Updated ${new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}`;
       if (showMessage) showToast("Monitoring data updated.");
     } catch (error) {
-      if (!devices.length) elements.rows.innerHTML = '<tr><td colspan="8" class="empty-state">Monitoring API unavailable. Check the nginx proxy and Python server.</td></tr>';
-      showToast(`Could not load data: ${error.message}`, true);
+      if (dashboardStarted) {
+        if (!devices.length) elements.rows.innerHTML = '<tr><td colspan="8" class="empty-state">Monitoring API unavailable. Check the server logs and collector upload configuration.</td></tr>';
+        showToast(`Could not load data: ${error.message}`, true);
+      }
     } finally {
       buttons.forEach((button) => { button.disabled = false; });
     }
+    if (!dashboardStarted) return;
     await refreshFirewall(showMessage);
+    if (!dashboardStarted) return;
+    await refreshSoftware(showMessage);
   }
 
   function activatePage(page, href, scroll = true) {
     document.getElementById("overview-page").hidden = page !== "overview";
     document.getElementById("firewall-page").hidden = page !== "firewall";
+    document.getElementById("software-page").hidden = page !== "software";
     document.getElementById("network-map-page").hidden = page !== "network-map";
+    document.getElementById("settings-page").hidden = page !== "settings";
     const activeHref = href === "#devices" ? "#devices"
       : page === "firewall" ? "#firewall"
-        : page === "network-map" ? "#network-map" : "#overview";
+        : page === "software" ? "#software"
+        : page === "network-map" ? "#network-map"
+          : page === "settings" ? "#settings" : "#overview";
     const activeLink = document.querySelector(`.nav-link[data-page="${page}"][href="${activeHref}"]`);
     document.querySelectorAll(".nav-link[data-page]").forEach((item) => {
       item.classList.toggle("active", item === activeLink);
     });
     if (page === "network-map" && !networkMapLoaded) refreshNetworkMap();
+    if (page === "settings") loadSettings();
     if (!scroll) return;
     if (page === "overview" && activeHref === "#devices") {
       document.getElementById("devices").scrollIntoView({ behavior: "smooth" });
@@ -337,21 +937,130 @@
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") closeMobileNav();
   });
-  sidebar.addEventListener("click", navigate);
-  window.addEventListener("popstate", () => {
-    const href = window.location.hash;
-    const page = href === "#firewall" ? "firewall" : href === "#network-map" ? "network-map" : "overview";
-    activatePage(page, href, false);
-    closeMobileNav();
-  });
-  const initialHash = window.location.hash;
-  activatePage(initialHash === "#firewall" ? "firewall" : initialHash === "#network-map" ? "network-map" : "overview", initialHash, false);
-  elements.search.addEventListener("input", render);
-  document.getElementById("refresh-button").addEventListener("click", () => refresh(true));
-  document.getElementById("refresh-button-secondary").addEventListener("click", () => refresh(true));
-  setInterval(() => {
+  function pageFromHash(href) {
+    return href === "#firewall" ? "firewall"
+      : href === "#software" ? "software"
+        : href === "#network-map" ? "network-map"
+          : href === "#settings" ? "settings" : "overview";
+  }
+
+  function startDashboard() {
+    sidebar.addEventListener("click", navigate);
+    window.addEventListener("popstate", () => {
+      const href = window.location.hash;
+      activatePage(pageFromHash(href), href, false);
+      closeMobileNav();
+    });
+    const initialHash = window.location.hash;
+    activatePage(pageFromHash(initialHash), initialHash, false);
+    elements.search.addEventListener("input", render);
+    document.getElementById("refresh-button").addEventListener("click", () => refresh(true));
+    document.getElementById("refresh-button-secondary").addEventListener("click", () => refresh(true));
+    setInterval(() => {
+      refresh();
+      if (devices.length) render();
+    }, REFRESH_MS);
     refresh();
-    if (devices.length) render();
-  }, REFRESH_MS);
-  refresh();
+  }
+
+  document.getElementById("auth-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const payload = {
+      action: "login",
+      username: document.getElementById("auth-username").value.trim(),
+      password: document.getElementById("auth-password").value
+    };
+    const button = document.getElementById("auth-submit");
+    const errorElement = document.getElementById("auth-error");
+    button.disabled = true;
+    errorElement.hidden = true;
+    try {
+      const response = await fetch("/auth", {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      let data;
+      try { data = await response.json(); } catch { data = {}; }
+      if (!response.ok) throw new Error(data.error || `API responded with HTTP ${response.status}`);
+      document.getElementById("auth-password").value = "";
+      if (data.must_change_password) {
+        showPasswordChangeScreen(data.username || payload.username);
+      } else {
+        showDashboard(data.username || payload.username);
+      }
+    } catch (error) {
+      errorElement.textContent = error.message;
+      errorElement.hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  document.getElementById("required-password-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const currentPassword = document.getElementById("required-current-password").value;
+    const newPassword = document.getElementById("required-new-password").value;
+    const confirmPassword = document.getElementById("required-confirm-password").value;
+    const errorElement = document.getElementById("required-password-error");
+    const button = document.getElementById("required-password-submit");
+    errorElement.hidden = true;
+    if (newPassword !== confirmPassword) {
+      errorElement.textContent = "The new passwords do not match.";
+      errorElement.hidden = false;
+      return;
+    }
+    button.disabled = true;
+    try {
+      await settingsAction({
+        action: "change_password",
+        current_password: currentPassword,
+        new_password: newPassword
+      });
+      event.target.reset();
+      showDashboard(pendingUsername);
+      showToast("Temporary password changed.");
+    } catch (error) {
+      errorElement.textContent = error.message;
+      errorElement.hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  document.getElementById("logout-button").addEventListener("click", async () => {
+    try {
+      const response = await fetch("/auth", {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "logout" })
+      });
+      if (!response.ok) throw new Error(`API responded with HTTP ${response.status}`);
+    } catch (error) {
+      showToast(`Could not sign out cleanly: ${error.message}`, true);
+    } finally {
+      showAuthScreen();
+    }
+  });
+
+  async function bootstrapAuth() {
+    try {
+      const response = await fetch("/auth", { headers: { Accept: "application/json" }, cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `API responded with HTTP ${response.status}`);
+      if (data.authenticated && data.must_change_password) {
+        showPasswordChangeScreen(data.username);
+      } else if (data.authenticated) {
+        showDashboard(data.username);
+      } else {
+        showAuthScreen();
+      }
+    } catch (error) {
+      showAuthScreen();
+      const errorElement = document.getElementById("auth-error");
+      errorElement.textContent = `Could not connect to authentication service: ${error.message}`;
+      errorElement.hidden = false;
+    }
+  }
+  bootstrapAuth();
 })();

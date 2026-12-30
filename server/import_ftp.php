@@ -102,6 +102,31 @@ function validate_payload(mixed $payload): string
     if (!is_bool($payload['docker_available'] ?? null)) {
         throw new RuntimeException('docker_available must be a boolean.');
     }
+    $softwareStatus = $payload['software_scan_status'] ?? 'unsupported';
+    if (!in_array($softwareStatus, ['checked', 'unknown', 'unsupported', 'unavailable'], true)) {
+        throw new RuntimeException('software_scan_status is invalid.');
+    }
+    $software = $payload['software'] ?? [];
+    if (!is_array($software) || !array_is_list($software) || count($software) > 500) {
+        throw new RuntimeException('software must be a list with at most 500 entries.');
+    }
+    foreach ($software as $package) {
+        if (!is_array($package)
+            || !is_string($package['name'] ?? null)
+            || strlen($package['name']) > 255
+            || trim($package['name']) === ''
+            || !is_string($package['version'] ?? null)
+            || strlen($package['version']) > 255
+            || trim($package['version']) === ''
+            || !(is_string($package['latest_version'] ?? null) || ($package['latest_version'] ?? null) === null)
+            || (is_string($package['latest_version'] ?? null) && strlen($package['latest_version']) > 255)
+            || !in_array($package['update_status'] ?? null, ['available', 'up_to_date', 'unknown'], true)) {
+            throw new RuntimeException('Invalid software inventory entry.');
+        }
+        if (($package['update_status'] === 'available') !== is_string($package['latest_version'])) {
+            throw new RuntimeException('Software update status and latest_version do not match.');
+        }
+    }
 
     return $collectedAt->format('Y-m-d\TH:i:s+00:00');
 }
@@ -118,6 +143,17 @@ function import_snapshot(PDO $db, string $filename, string $raw): bool
     $collectedAt = validate_payload($payload);
     $db->beginTransaction();
     try {
+        $existingFile = $db->prepare('SELECT sha256 FROM imported_files WHERE filename = ?');
+        $existingFile->execute([$filename]);
+        $existingHash = $existingFile->fetchColumn();
+        if ($existingHash !== false) {
+            if (!hash_equals((string)$existingHash, hash('sha256', $raw))) {
+                throw new RuntimeException('Import filename was already used for different content.');
+            }
+            $db->commit();
+            return false;
+        }
+
         if (($payload['collector_type'] ?? null) === 'crowdsec') {
             $insert = $db->prepare(
                 'INSERT OR IGNORE INTO firewall_snapshots
@@ -211,6 +247,25 @@ function import_snapshot(PDO $db, string $filename, string $raw): bool
                 }
                 $containerInsert->execute([$snapshotId, ...$values]);
             }
+            $softwareInsert = $db->prepare(
+                'INSERT INTO software_inventory (host_id, hostname, platform, collected_at, scan_status, software_json)
+                 VALUES (?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(host_id) DO UPDATE SET
+                    hostname = excluded.hostname,
+                    platform = excluded.platform,
+                    collected_at = excluded.collected_at,
+                    scan_status = excluded.scan_status,
+                    software_json = excluded.software_json
+                 WHERE excluded.collected_at >= software_inventory.collected_at'
+            );
+            $softwareInsert->execute([
+                $payload['host_id'],
+                mb_substr($payload['hostname'], 0, 255),
+                mb_substr($payload['platform'], 0, 255),
+                $collectedAt,
+                $payload['software_scan_status'] ?? 'unsupported',
+                json_encode($payload['software'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            ]);
         }
 
         $fileInsert = $db->prepare(
@@ -424,9 +479,11 @@ function run_import(): void
     fwrite(STDOUT, "SFTP import complete: {$imported} new, {$skipped} skipped, {$deleted} SFTP files deleted, {$deleteErrors} deletion errors; database: {$database}\n");
 }
 
-try {
-    run_import();
-} catch (Throwable $error) {
-    fwrite(STDERR, 'SFTP import failed: ' . $error->getMessage() . PHP_EOL);
-    exit(1);
+if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+    try {
+        run_import();
+    } catch (Throwable $error) {
+        fwrite(STDERR, 'SFTP import failed: ' . $error->getMessage() . PHP_EOL);
+        exit(1);
+    }
 }

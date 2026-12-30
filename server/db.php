@@ -74,8 +74,95 @@ function monitor_db(): PDO
             filename TEXT PRIMARY KEY,
             sha256 TEXT NOT NULL,
             imported_at TEXT NOT NULL
-        );'
+        );
+        CREATE TABLE IF NOT EXISTS network_map (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            map_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS software_inventory (
+            host_id TEXT PRIMARY KEY,
+            hostname TEXT NOT NULL,
+            platform TEXT NOT NULL,
+            collected_at TEXT NOT NULL,
+            scan_status TEXT NOT NULL,
+            software_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS auth_settings (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            username TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            auth_version INTEGER NOT NULL DEFAULT 1,
+            must_change_password INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS collector_keys (
+            id INTEGER PRIMARY KEY,
+            host_id TEXT NOT NULL,
+            token_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            last_used_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_collector_keys_host
+            ON collector_keys(host_id);
+        CREATE TABLE IF NOT EXISTS geo_settings (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            mode TEXT NOT NULL CHECK (mode IN (\'allowlist\', \'blocklist\')),
+            countries_json TEXT NOT NULL
+        );
+        INSERT OR IGNORE INTO geo_settings (id, mode, countries_json)
+            VALUES (1, \'allowlist\', \'["DE","CH"]\');'
     );
+
+    $authColumns = $db->query('PRAGMA table_info(auth_settings)')->fetchAll(PDO::FETCH_COLUMN, 1);
+    $hasInitialAccount = (bool)$db->query('SELECT 1 FROM auth_settings WHERE id = 1')->fetchColumn();
+    $createdInitialAccount = false;
+    $initialPassword = null;
+    if (!in_array('must_change_password', $authColumns, true) || !$hasInitialAccount) {
+        $db->exec('BEGIN IMMEDIATE');
+        try {
+            $authColumns = $db->query('PRAGMA table_info(auth_settings)')->fetchAll(PDO::FETCH_COLUMN, 1);
+            if (!in_array('must_change_password', $authColumns, true)) {
+                $db->exec(
+                    'ALTER TABLE auth_settings
+                     ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0'
+                );
+            }
+
+            $hasInitialAccount = (bool)$db->query('SELECT 1 FROM auth_settings WHERE id = 1')->fetchColumn();
+            if (!$hasInitialAccount) {
+                $initialPassword = bin2hex(random_bytes(24));
+                $initialAccount = $db->prepare(
+                    'INSERT OR IGNORE INTO auth_settings
+                     (id, username, password_hash, auth_version, must_change_password)
+                     VALUES (1, \'admin\', ?, 1, 1)'
+                );
+                $initialAccount->execute([password_hash($initialPassword, PASSWORD_DEFAULT)]);
+                $createdInitialAccount = $initialAccount->rowCount() === 1;
+            }
+            $db->exec('COMMIT');
+        } catch (Throwable $error) {
+            $db->exec('ROLLBACK');
+            throw $error;
+        }
+    }
+
+    if ($createdInitialAccount) {
+        error_log(
+            'InfraWatchtower initial admin credentials: username=admin password='
+            . $initialPassword
+            . ' (change this password after first login)'
+        );
+    }
+
+    $mapPath = __DIR__ . '/network_map.json';
+    $mapJson = is_file($mapPath) ? file_get_contents($mapPath) : '{"nodes":[],"links":[]}';
+    if ($mapJson === false) {
+        throw new RuntimeException("Network map cannot be read: {$mapPath}");
+    }
+    $mapInsert = $db->prepare(
+        'INSERT OR IGNORE INTO network_map (id, map_json, updated_at) VALUES (1, ?, ?)'
+    );
+    $mapInsert->execute([$mapJson, gmdate('Y-m-d\TH:i:s+00:00')]);
 
     return $db;
 }
