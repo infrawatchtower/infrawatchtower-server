@@ -1,6 +1,6 @@
-FROM php:8.3-fpm-alpine
+FROM php:8.5-fpm-alpine
 
-RUN apk add --no-cache --upgrade 'libxml2>=2.13.9-r5' nginx supervisor curl oniguruma sqlite-libs libssh2 \
+RUN apk add --no-cache --upgrade 'libxml2>=2.13.9-r5' 'busybox>=1.38.0-r13' 'busybox-binsh>=1.38.0-r13' 'ssl_client>=1.38.0-r13' nginx supervisor curl oniguruma sqlite-libs libssh2 \
     && apk add --no-cache --virtual .build-deps $PHPIZE_DEPS build-base curl-dev libssh2-dev oniguruma-dev openssl-dev sqlite-dev zlib-dev \
     && curl --fail --silent --show-error --location https://curl.se/download/curl-8.23.0.tar.xz --output /tmp/curl.tar.xz \
     && echo '8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5  /tmp/curl.tar.xz' | sha256sum -c - \
