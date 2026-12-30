@@ -96,6 +96,11 @@ tbody tr:last-child td { border-bottom: 0; }tbody tr:hover { background: #fbfcfe
 .status-pill i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }.status-online { color: #239665; background: #eaf7f0; }.status-stale { color: #a77b31; background: #fff7e9; }.status-offline { color: #c35c5c; background: #fff0ef; }
 .metric { min-width: 88px; }.metric-head { display: flex; justify-content: space-between; gap: 7px; margin-bottom: 5px; color: #526277; font-size: 9px; }
 .metric-head em { color: #9aa5b1; font-style: normal; font-size: 8px; }
+.disk-metric-top { display: flex; align-items: flex-start; gap: 4px; }.disk-metric-top .metric-head { flex: 1; min-width: 0; }
+.disk-toggle { display: grid; width: 18px; height: 18px; flex: 0 0 18px; place-items: center; margin-top: -4px; padding: 0; border: 0; border-radius: 3px; color: #8290a1; background: transparent; cursor: pointer; }
+.disk-toggle:hover, .disk-toggle:focus-visible { color: #2874d0; background: #edf5ff; }.disk-toggle:focus-visible { outline: 2px solid #82aee0; outline-offset: 1px; }
+.disk-toggle svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transform: rotate(-90deg); transition: transform .15s ease; }
+.disk-toggle[aria-expanded="true"] svg { transform: rotate(0); }
 .progress { height: 4px; width: 76px; overflow: hidden; border-radius: 3px; background: #edf0f4; }.progress span { display: block; height: 100%; min-width: 2px; border-radius: inherit; background: #58a6e8; }
 .progress.medium span { background: #e8ae51; }.progress.high span { background: #e36a66; }
 .memory-label, .disk-label { color: #98a3b0; font-size: 8px; margin-top: 4px; }

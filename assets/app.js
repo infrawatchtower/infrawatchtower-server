@@ -8,6 +8,7 @@
     toast: document.getElementById("toast")
   };
   let devices = [];
+  const expandedDiskDevices = new Set();
   let firewalls = [];
   let softwareDevices = [];
   let networkMapLoaded = false;
@@ -86,8 +87,17 @@
     const [status, statusClass] = deviceStatus(device);
     const age = formatAge(device.collected_at);
     const disks = Array.isArray(device.disks) ? device.disks : [];
+    const diskKey = String(device.hostname ?? "");
+    const disksExpanded = expandedDiskDevices.has(diskKey);
+    const additionalDiskCount = Math.max(0, disks.length - 1);
     const diskCell = disks.length
-      ? `<div class="disk-metrics">${disks.map((disk) => `<div class="metric disk-metric"><div class="metric-head"><span>${percent(disk.percent)}</span><em>${escapeHtml(disk.mountpoint)}</em></div><div class="progress ${progressClass(disk.percent)}"><span style="width:${clamp(disk.percent)}%"></span></div><div class="disk-label">${escapeHtml(formatBytes(disk.used))} / ${escapeHtml(formatBytes(disk.total))}</div></div>`).join("")}</div>`
+      ? `<div class="disk-metrics" data-device-name="${escapeHtml(diskKey)}">${disks.map((disk, index) => {
+        const hidden = index > 0 && !disksExpanded ? " hidden" : "";
+        const toggle = index === 0 && disks.length > 1
+          ? `<button class="disk-toggle" type="button" aria-label="${disksExpanded ? "Hide" : "Show"} ${additionalDiskCount} additional disk${additionalDiskCount === 1 ? "" : "s"}" aria-expanded="${disksExpanded}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"></path></svg></button>`
+          : "";
+        return `<div class="metric disk-metric"${hidden}><div class="disk-metric-top"><div class="metric-head"><span>${percent(disk.percent)}</span><em>${escapeHtml(disk.mountpoint)}</em></div>${toggle}</div><div class="progress ${progressClass(disk.percent)}"><span style="width:${clamp(disk.percent)}%"></span></div><div class="disk-label">${escapeHtml(formatBytes(disk.used))} / ${escapeHtml(formatBytes(disk.total))}</div></div>`;
+      }).join("")}</div>`
       : '<span class="docker-none">No data</span>';
     const dockerCell = device.docker_available
       ? `<strong>${Number(device.containers_running) || 0}</strong> running${Number(device.containers_stopped) ? ` <span class="docker-none">· ${Number(device.containers_stopped)} stopped</span>` : ""}`
@@ -961,6 +971,21 @@
 
   function startDashboard() {
     sidebar.addEventListener("click", navigate);
+    elements.rows.addEventListener("click", (event) => {
+      const button = event.target.closest(".disk-toggle");
+      if (!button) return;
+      const diskMetrics = button.closest(".disk-metrics");
+      const expanded = button.getAttribute("aria-expanded") !== "true";
+      const deviceName = diskMetrics.dataset.deviceName;
+      if (expanded) expandedDiskDevices.add(deviceName);
+      else expandedDiskDevices.delete(deviceName);
+      diskMetrics.querySelectorAll(".disk-metric").forEach((disk, index) => {
+        if (index > 0) disk.hidden = !expanded;
+      });
+      button.setAttribute("aria-expanded", String(expanded));
+      const additionalDiskCount = diskMetrics.querySelectorAll(".disk-metric").length - 1;
+      button.setAttribute("aria-label", `${expanded ? "Hide" : "Show"} ${additionalDiskCount} additional disk${additionalDiskCount === 1 ? "" : "s"}`);
+    });
     window.addEventListener("popstate", () => {
       const href = window.location.hash;
       activatePage(pageFromHash(href), href, false);
