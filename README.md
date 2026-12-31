@@ -90,11 +90,11 @@ Example structure (replace the nodes and connections with your own topology):
 
 Supported types: `router`, `switch`, `gateway`, `vpn`, `server`, `firewall`, `client`, `nas`, `access_point`, `modem`, `load_balancer`, `printer`, `iot`, `cloud`, `web_server`, `ftp_server`, and `reverse_proxy`. `host_id` is optional; when set to a collector host ID, the node displays that host's latest reported IP addresses. Collectors report non-loopback, non-link-local IPv4 and IPv6 addresses. The map and reported addresses are stored in the shared SQLite database, so all authenticated sessions see the same saved topology and current IPs. A maximum of 100 nodes and 250 connections is supported. The map is read via `GET /api.php?endpoint=network-map`; browser saves use authenticated `POST /network-map`. On small screens, the diagram can be scrolled horizontally.
 
-The Software table supports filtering across the full inventory, sorting by each column, and pagination (10, 25, 50, or all rows). The Software navigation count shows the number of applications with updates available. The overview highlights stale/offline devices, available software updates, and active CrowdSec decisions.
+The Software table supports filtering across the full inventory, sorting by each column, and pagination (10, 25, 50, or all rows). The Software navigation count shows the number of applications with updates available. The overview highlights stale/offline devices, available software updates, and active CrowdSec decisions, and lists current device/metric alerts and available software updates in tables.
 
 ### Device details and metric alerts
 
-Select a device name in the Devices table to open its current metrics, recent CPU/memory/disk history, and reported containers. Configure CPU, memory, and per-mountpoint disk thresholds from that device page. A limit is active when a reported value is greater than or equal to it; the Overview and Devices page show active threshold alerts.
+Select a device name in the Devices table to open its compact live sensor table, recent CPU/memory/disk and network-throughput history, and reported containers. The device list shows the last reported IP address by default; use its arrow to show the other addresses. Long disk mountpoints are truncated in the table while remaining available as full labels. Configure CPU, memory, and per-mountpoint disk thresholds from that device page. A limit is active when a reported value is greater than or equal to it; the Overview and Devices page show active threshold alerts.
 
 The top-bar notification bell shows the current active metric alerts. Select an alert to open its device overview.
 

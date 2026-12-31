@@ -11,6 +11,7 @@
   let selectedDeviceId = "";
   let deviceDetailRequest = 0;
   const expandedDiskDevices = new Set();
+  const expandedIpDevices = new Set();
   let firewalls = [];
   let softwareDevices = [];
   let softwarePackages = [];
@@ -159,8 +160,18 @@
     const ipAddresses = Array.isArray(device.ip_addresses)
       ? device.ip_addresses.filter((address) => typeof address === "string")
       : [];
+    const ipKey = String(device.host_id ?? device.hostname ?? "");
+    const ipsExpanded = expandedIpDevices.has(ipKey);
+    const additionalIpCount = Math.max(0, ipAddresses.length - 1);
     const ipCell = ipAddresses.length
-      ? `<div class="device-ip-list">${ipAddresses.map((address) => `<span class="device-ip" title="${escapeHtml(address)}">${escapeHtml(address)}</span>`).join("")}</div>`
+      ? `<div class="device-ip-list" data-device-id="${escapeHtml(ipKey)}">${ipAddresses.map((address, index) => {
+        const isLast = index === ipAddresses.length - 1;
+        const hidden = !isLast && !ipsExpanded ? " hidden" : "";
+        const toggle = isLast && ipAddresses.length > 1
+          ? `<button class="ip-toggle" type="button" aria-label="${ipsExpanded ? "Hide" : "Show"} ${additionalIpCount} additional IP address${additionalIpCount === 1 ? "" : "es"}" aria-expanded="${ipsExpanded}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"></path></svg></button>`
+          : "";
+        return `<div class="device-ip-entry"${hidden}><span class="device-ip" title="${escapeHtml(address)}">${escapeHtml(address)}</span>${toggle}</div>`;
+      }).join("")}</div>`
       : '<span class="docker-none">Not reported</span>';
     const kind = /synology|ds|disk|nas/i.test(`${device.platform} ${device.hostname}`) ? "nas" : "";
     const icon = kind ? "▤" : "▣";
@@ -190,26 +201,55 @@
     elements.rows.innerHTML = filtered.map(renderDevice).join("");
   }
 
-  function renderDeviceSummaryCard(label, value, note, variant = "icon-blue") {
-    return `<article class="summary-card">
-      <div class="summary-top"><span class="summary-label">${escapeHtml(label)}</span><span class="summary-icon ${variant}">◉</span></div>
-      <div class="summary-value">${value}</div><div class="summary-foot">${escapeHtml(note)}</div>
-    </article>`;
+  function downsampleSeries(series, maxPoints = 240) {
+    if (series.length <= maxPoints) return series;
+    return Array.from({ length: maxPoints }, (_, index) =>
+      series[Math.round(index * (series.length - 1) / (maxPoints - 1))]);
+  }
+
+  function networkRateSeries(samples) {
+    const rates = [];
+    for (let index = 1; index < samples.length; index += 1) {
+      const previous = samples[index - 1];
+      const current = samples[index];
+      const elapsed = (new Date(current.collected_at).getTime() - new Date(previous.collected_at).getTime()) / 1000;
+      const received = Number(current.net_bytes_recv) - Number(previous.net_bytes_recv);
+      const sent = Number(current.net_bytes_sent) - Number(previous.net_bytes_sent);
+      if (elapsed > 0 && received >= 0 && sent >= 0) {
+        rates.push({ sample: current, rx: received / elapsed, tx: sent / elapsed });
+      }
+    }
+    return rates;
+  }
+
+  function renderSparkline(values, label, color, fixedMaximum = null) {
+    if (values.length < 2) return '<span class="sparkline-empty">–</span>';
+    const series = downsampleSeries(values);
+    const min = fixedMaximum === null ? Math.min(...series) : 0;
+    const max = fixedMaximum ?? Math.max(...series);
+    const range = max - min || 1;
+    const points = series.map((value, index) => {
+      const x = 2 + index * 116 / (series.length - 1);
+      const y = 23 - (value - min) * 18 / range;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(" ");
+    return `<svg class="metric-sparkline" viewBox="0 0 120 26" role="img" aria-label="${escapeHtml(label)} trend">
+      <polyline points="${points}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></polyline>
+    </svg>`;
   }
 
   function renderHistoryChart(samples, metricKey, label, color) {
-    const values = samples.map((sample) => {
+    const series = samples.map((sample) => {
       if (metricKey.startsWith("disk:")) {
         const mountpoint = metricKey.slice(5);
         const disk = (Array.isArray(sample.disks) ? sample.disks : []).find((item) => item.mountpoint === mountpoint);
-        return disk ? Number(disk.percent) : null;
+        return disk ? { sample, value: Number(disk.percent) } : null;
       }
-      return Number(sample[metricKey]);
-    }).filter((value) => Number.isFinite(value));
-    const chartSamples = samples.filter((sample) => metricKey.startsWith("disk:")
-      ? (Array.isArray(sample.disks) ? sample.disks : []).some((disk) => disk.mountpoint === metricKey.slice(5))
-      : Number.isFinite(Number(sample[metricKey])));
-    if (!values.length) return "";
+      const value = Number(sample[metricKey]);
+      return Number.isFinite(value) ? { sample, value } : null;
+    }).filter((point) => point && Number.isFinite(point.value));
+    const pointsToPlot = downsampleSeries(series);
+    if (!pointsToPlot.length) return "";
     const width = 720;
     const height = 150;
     const left = 34;
@@ -218,22 +258,61 @@
     const bottom = 25;
     const plotWidth = width - left - right;
     const plotHeight = height - top - bottom;
-    const points = values.map((value, index) => {
-      const x = left + (values.length === 1 ? plotWidth / 2 : index * plotWidth / (values.length - 1));
+    const points = pointsToPlot.map(({ value }, index) => {
+      const x = left + (pointsToPlot.length === 1 ? plotWidth / 2 : index * plotWidth / (pointsToPlot.length - 1));
       const y = top + (100 - clamp(value)) * plotHeight / 100;
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     }).join(" ");
-    const lastValue = values[values.length - 1];
-    const firstAt = new Date(chartSamples[0].collected_at);
-    const lastAt = new Date(chartSamples[chartSamples.length - 1].collected_at);
+    const lastValue = series[series.length - 1].value;
+    const firstAt = new Date(series[0].sample.collected_at);
+    const lastAt = new Date(series[series.length - 1].sample.collected_at);
     const labelTime = (date) => Number.isNaN(date.getTime()) ? "–" : date.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
     const guides = [0, 50, 100].map((value) => {
       const y = top + (100 - value) * plotHeight / 100;
       return `<line class="history-grid-line" x1="${left}" y1="${y}" x2="${width - right}" y2="${y}"></line><text class="history-axis-label" x="${left - 7}" y="${y + 3}">${value}%</text>`;
     }).join("");
     return `<article class="history-chart">
-      <div class="history-chart-heading"><strong>${escapeHtml(label)}</strong><span>${lastValue.toFixed(1)}% latest</span></div>
+      <div class="history-chart-heading"><strong title="${escapeHtml(label)}">${escapeHtml(label)}</strong><span>${lastValue.toFixed(1)}% latest</span></div>
       <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(label)} usage history, latest ${lastValue.toFixed(1)} percent">
+        ${guides}<polyline points="${points}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>
+        <text class="history-axis-label" x="${left}" y="${height - 5}">${escapeHtml(labelTime(firstAt))}</text>
+        <text class="history-axis-label" x="${width - right}" y="${height - 5}" text-anchor="end">${escapeHtml(labelTime(lastAt))}</text>
+      </svg>
+    </article>`;
+  }
+
+  function renderNetworkHistoryChart(rates, metricKey, label, color) {
+    const series = rates.filter((sample) => Number.isFinite(sample[metricKey]));
+    if (!series.length) {
+      return `<article class="history-chart"><div class="history-chart-heading"><strong>${escapeHtml(label)}</strong><span>Waiting for two samples</span></div><p class="network-history-empty">No throughput history is available for this period.</p></article>`;
+    }
+    const plotPoints = downsampleSeries(series);
+    const values = series.map((sample) => sample[metricKey]);
+    const maxValue = Math.max(...values, 1);
+    const width = 720;
+    const height = 150;
+    const left = 62;
+    const right = 10;
+    const top = 12;
+    const bottom = 25;
+    const plotWidth = width - left - right;
+    const plotHeight = height - top - bottom;
+    const points = plotPoints.map((sample, index) => {
+      const x = left + (plotPoints.length === 1 ? plotWidth / 2 : index * plotWidth / (plotPoints.length - 1));
+      const y = top + (maxValue - sample[metricKey]) * plotHeight / maxValue;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(" ");
+    const firstAt = new Date(series[0].sample.collected_at);
+    const last = series[series.length - 1];
+    const lastAt = new Date(last.sample.collected_at);
+    const labelTime = (date) => Number.isNaN(date.getTime()) ? "–" : date.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const guides = [0, 0.5, 1].map((fraction) => {
+      const y = top + (1 - fraction) * plotHeight;
+      return `<line class="history-grid-line" x1="${left}" y1="${y}" x2="${width - right}" y2="${y}"></line><text class="history-axis-label" x="${left - 7}" y="${y + 3}" text-anchor="end">${escapeHtml(formatBytes(maxValue * fraction))}/s</text>`;
+    }).join("");
+    return `<article class="history-chart">
+      <div class="history-chart-heading"><strong>${escapeHtml(label)}</strong><span>${escapeHtml(formatBytes(last[metricKey]))}/s latest</span></div>
+      <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(label)} network throughput history">
         ${guides}<polyline points="${points}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>
         <text class="history-axis-label" x="${left}" y="${height - 5}">${escapeHtml(labelTime(firstAt))}</text>
         <text class="history-axis-label" x="${width - right}" y="${height - 5}" text-anchor="end">${escapeHtml(labelTime(lastAt))}</text>
@@ -243,60 +322,103 @@
 
   function renderDeviceDetail(device, samples, alertData) {
     const thresholdAlerts = Array.isArray(alertData.alerts) ? alertData.alerts : [];
-    const activeByKey = new Map(thresholdAlerts.map((alert) => [alert.metric_key, alert.active]));
+    const alertByKey = new Map(thresholdAlerts.map((alert) => [alert.metric_key, alert]));
     const [status, statusClass] = deviceStatus(device);
     const disks = Array.isArray(device.disks) ? device.disks : [];
     const addresses = Array.isArray(device.ip_addresses) ? device.ip_addresses : [];
-    const network = samples.length > 1 ? (() => {
-      const newer = samples[samples.length - 1];
-      const older = samples[samples.length - 2];
-      const elapsed = (new Date(newer.collected_at).getTime() - new Date(older.collected_at).getTime()) / 1000;
-      if (!(elapsed > 0) || newer.net_bytes_recv < older.net_bytes_recv || newer.net_bytes_sent < older.net_bytes_sent) return null;
-      return {
-        rx: (newer.net_bytes_recv - older.net_bytes_recv) / elapsed,
-        tx: (newer.net_bytes_sent - older.net_bytes_sent) / elapsed
-      };
-    })() : null;
-    const statusValue = `<span class="status-pill ${statusClass}"><i></i>${status}</span>`;
-    const cpuAlert = activeByKey.get("cpu_percent") ? " · ALERT" : "";
-    const ramAlert = activeByKey.get("ram_percent") ? " · ALERT" : "";
-    const cards = [
-      renderDeviceSummaryCard("STATUS", statusValue, `Collected ${formatAge(device.collected_at).label}`, statusClass === "status-online" ? "icon-green" : "icon-orange"),
-      renderDeviceSummaryCard("CPU", `${clamp(device.cpu_percent).toFixed(1)}%`, `CPU usage${cpuAlert}`, activeByKey.get("cpu_percent") ? "icon-red" : "icon-blue"),
-      renderDeviceSummaryCard("MEMORY", `${clamp(device.ram_percent).toFixed(1)}%`, `${formatBytes(device.ram_used)} / ${formatBytes(device.ram_total)}${ramAlert}`, activeByKey.get("ram_percent") ? "icon-red" : "icon-purple"),
-      ...disks.map((disk) => {
-        const key = `disk:${disk.mountpoint}`;
-        const overLimit = activeByKey.get(key);
-        return renderDeviceSummaryCard(
-          `DISK · ${disk.mountpoint}`,
-          `${clamp(disk.percent).toFixed(1)}%`,
-          `${formatBytes(disk.used)} / ${formatBytes(disk.total)}${overLimit ? " · ALERT" : ""}`,
-          overLimit ? "icon-red" : "icon-orange"
-        );
-      }),
-      renderDeviceSummaryCard("NETWORK", network
-        ? `↓ ${escapeHtml(formatBytes(network.rx))}/s`
-        : "Waiting for metrics", network
-        ? `↑ ${escapeHtml(formatBytes(network.tx))}/s · ${escapeHtml(formatBytes(device.net_bytes_recv))} received · ${escapeHtml(formatBytes(device.net_bytes_sent))} sent`
-        : "Needs two samples", "icon-green"),
-      renderDeviceSummaryCard("IP ADDRESSES", addresses.length
-        ? addresses.map(escapeHtml).join("<br>")
-        : "Not reported", device.platform || "Unknown platform", "icon-purple"),
-      renderDeviceSummaryCard("DOCKER", device.docker_available
-        ? `${Number(device.containers_running) || 0} running`
-        : "Unavailable", `${Number(device.containers_stopped) || 0} stopped`, "icon-blue")
-    ];
+    const networkRates = networkRateSeries(samples);
+    const latestRate = networkRates[networkRates.length - 1];
+    const rows = [];
+    const state = (label, kind) =>
+      `<span class="metric-state metric-state-${kind}">${escapeHtml(label)}</span>`;
+    const row = (sensor, statusHtml, message, graph, title = sensor) =>
+      `<tr><td><span class="device-sensor-name" title="${escapeHtml(title)}">${escapeHtml(sensor)}</span></td>
+        <td>${statusHtml}</td><td><span class="device-metric-message" title="${escapeHtml(message)}">${escapeHtml(message)}</span></td>
+        <td class="device-graph-cell">${graph}</td></tr>`;
+    const alertMessage = (key) => {
+      const alert = alertByKey.get(key);
+      return alert ? `Alert limit ${Number(alert.threshold).toFixed(1)}%` : "No alert limit";
+    };
+    const thresholdState = (key) => {
+      const alert = alertByKey.get(key);
+      return alert?.active
+        ? state("Alert", "alert")
+        : state("OK", "ok");
+    };
+    const cpu = clamp(device.cpu_percent);
+    rows.push(row(
+      "Device",
+      `<span class="status-pill ${statusClass}"><i></i>${status}</span>`,
+      `${device.platform || "Unknown platform"} · ${addresses.length ? addresses.join(", ") : "IP not reported"} · collected ${formatAge(device.collected_at).label}`,
+      '<span class="sparkline-empty">–</span>'
+    ));
+    rows.push(row(
+      "CPU usage",
+      thresholdState("cpu_percent"),
+      `${cpu.toFixed(1)}% · ${alertMessage("cpu_percent")}`,
+      renderSparkline(samples.map((sample) => clamp(sample.cpu_percent)), "CPU", "#4482c6", 100)
+    ));
+    const memory = clamp(device.ram_percent);
+    rows.push(row(
+      "Memory",
+      thresholdState("ram_percent"),
+      `${memory.toFixed(1)}% · ${formatBytes(device.ram_used)} / ${formatBytes(device.ram_total)} · ${alertMessage("ram_percent")}`,
+      renderSparkline(samples.map((sample) => clamp(sample.ram_percent)), "Memory", "#8463d4", 100)
+    ));
+    disks.forEach((disk) => {
+      const key = `disk:${disk.mountpoint}`;
+      const percentUsed = clamp(disk.percent);
+      const alert = alertByKey.get(key);
+      const diskSeries = samples.map((sample) => {
+        const historicDisk = (Array.isArray(sample.disks) ? sample.disks : [])
+          .find((item) => item.mountpoint === disk.mountpoint);
+        return historicDisk ? clamp(historicDisk.percent) : null;
+      }).filter((value) => value !== null);
+      rows.push(row(
+        `Disk · ${disk.mountpoint}`,
+        thresholdState(key),
+        `${percentUsed.toFixed(1)}% · ${formatBytes(disk.used)} / ${formatBytes(disk.total)} · ${alert ? `limit ${Number(alert.threshold).toFixed(1)}%` : "No alert limit"}`,
+        renderSparkline(diskSeries, `Disk ${disk.mountpoint}`, "#dc8c38", 100),
+        `Disk ${disk.mountpoint}`
+      ));
+    });
+    rows.push(row(
+      "Network received (RX)",
+      state(latestRate ? "OK" : "Waiting", latestRate ? "ok" : "muted"),
+      latestRate
+        ? `${formatBytes(latestRate.rx)}/s · ${formatBytes(device.net_bytes_recv)} total received`
+        : "Throughput requires at least two valid samples",
+      renderSparkline(networkRates.map((sample) => sample.rx), "Network receive", "#269967")
+    ));
+    rows.push(row(
+      "Network sent (TX)",
+      state(latestRate ? "OK" : "Waiting", latestRate ? "ok" : "muted"),
+      latestRate
+        ? `${formatBytes(latestRate.tx)}/s · ${formatBytes(device.net_bytes_sent)} total sent`
+        : "Throughput requires at least two valid samples",
+      renderSparkline(networkRates.map((sample) => sample.tx), "Network transmit", "#269967")
+    ));
+    rows.push(row(
+      "Docker containers",
+      device.docker_available ? state("OK", "ok") : state("Unavailable", "muted"),
+      device.docker_available
+        ? `${Number(device.containers_running) || 0} running · ${Number(device.containers_stopped) || 0} stopped`
+        : "Container metrics are unavailable",
+      '<span class="sparkline-empty">–</span>'
+    ));
     document.getElementById("device-detail-title").textContent = device.hostname;
     document.getElementById("device-detail-subtitle").textContent =
       `${device.platform || "Unknown platform"} · Host ID ${device.host_id} · Last report ${formatAge(device.collected_at).detail || "unknown"}`;
-    document.getElementById("device-detail-metrics").innerHTML = cards.join("");
+    document.getElementById("device-detail-metrics").innerHTML = rows.join("");
     const diskMounts = [...new Set(samples.flatMap((sample) =>
       (Array.isArray(sample.disks) ? sample.disks : []).map((disk) => disk.mountpoint)))];
     document.getElementById("device-history-charts").innerHTML = samples.length
       ? [
         renderHistoryChart(samples, "cpu_percent", "CPU", "#4482c6"),
         renderHistoryChart(samples, "ram_percent", "Memory", "#8463d4"),
-        ...diskMounts.map((mountpoint) => renderHistoryChart(samples, `disk:${mountpoint}`, `Disk ${mountpoint}`, "#dc8c38"))
+        ...diskMounts.map((mountpoint) => renderHistoryChart(samples, `disk:${mountpoint}`, `Disk ${mountpoint}`, "#dc8c38")),
+        renderNetworkHistoryChart(networkRates, "rx", "Network received (RX)", "#269967"),
+        renderNetworkHistoryChart(networkRates, "tx", "Network sent (TX)", "#4482c6")
       ].filter(Boolean).join("") || '<p class="empty-state">No metric history is available for this period.</p>'
       : '<p class="empty-state">No metric history is available for this period.</p>';
     renderDeviceThresholds(device, alertData);
@@ -323,7 +445,7 @@
       const value = field.value ?? thresholds[field.key] ?? null;
       const alert = alerts.get(field.key);
       return `<label class="threshold-field">
-        <span>${escapeHtml(field.label)}${alert?.active ? ' <em class="threshold-active">Active</em>' : ""}</span>
+        <span title="${escapeHtml(field.label)}">${escapeHtml(field.label)}${alert?.active ? ' <em class="threshold-active">Active</em>' : ""}</span>
         <span class="threshold-input-wrap"><input type="number" min="1" max="100" step="0.1" inputmode="decimal" data-threshold-key="${escapeHtml(field.key)}" value="${value === null ? "" : escapeHtml(value)}" placeholder="Off"><b>%</b></span>
       </label>`;
     }).join("");
@@ -382,8 +504,65 @@
     document.getElementById("overview-metric-alerts").textContent = alertCount;
     updateNotifications();
     updateOverviewHighlights();
+    renderOverviewAlerts();
     render();
     if (networkMapLoaded && !mapDirty) renderNetworkMap(networkMap);
+  }
+
+  function renderOverviewAlerts() {
+    const alertRows = devices.flatMap((device) => {
+      const [deviceState, statusClass] = deviceStatus(device);
+      const rows = [];
+      if (deviceState !== "Online") {
+        rows.push(`<tr>
+          <td><a class="device-title device-link" href="#device/${encodeURIComponent(device.host_id)}">${escapeHtml(device.hostname)}</a></td>
+          <td>Device status</td>
+          <td>Last data received ${escapeHtml(formatAge(device.collected_at).label)}</td>
+          <td><span class="status-pill ${statusClass}"><i></i>${deviceState}</span></td>
+        </tr>`);
+      }
+      (Array.isArray(device.threshold_alerts) ? device.threshold_alerts : [])
+        .filter((alert) => alert.active)
+        .forEach((alert) => {
+          const metricKey = String(alert.metric_key ?? "Unknown metric");
+          const label = metricKey === "cpu_percent"
+            ? "CPU usage"
+            : metricKey === "ram_percent"
+              ? "Memory usage"
+              : metricKey.startsWith("disk:")
+                ? `Disk · ${metricKey.slice(5)}`
+                : metricKey;
+          const value = Number(alert.value);
+          const threshold = Number(alert.threshold);
+          const details = `${Number.isFinite(value) ? `${value.toFixed(1)}%` : "–"} · limit ${Number.isFinite(threshold) ? `${threshold.toFixed(1)}%` : "–"}`;
+          rows.push(`<tr>
+            <td><a class="device-title device-link" href="#device/${encodeURIComponent(device.host_id)}">${escapeHtml(device.hostname)}</a></td>
+            <td>${escapeHtml(label)}</td>
+            <td>${details}</td>
+            <td><span class="overview-alert-active">Active</span></td>
+          </tr>`);
+        });
+      return rows;
+    });
+    document.getElementById("overview-alert-total").textContent =
+      `${alertRows.length} ${alertRows.length === 1 ? "alert" : "alerts"}`;
+    document.getElementById("overview-alert-rows").innerHTML = alertRows.length
+      ? alertRows.join("")
+      : '<tr><td colspan="4" class="empty-state">No current alerts.</td></tr>';
+  }
+
+  function renderOverviewSoftwareUpdates() {
+    const updates = softwarePackages.filter((item) => item.update_status === "available");
+    document.getElementById("overview-update-total").textContent =
+      `${updates.length} ${updates.length === 1 ? "update" : "updates"}`;
+    document.getElementById("overview-update-rows").innerHTML = updates.length
+      ? updates.map(({ device, ...item }) => `<tr>
+          <td><a class="device-title device-link" href="#device/${encodeURIComponent(device.host_id)}">${escapeHtml(device.hostname)}</a></td>
+          <td class="software-name">${escapeHtml(item.name)}</td>
+          <td class="software-version">${escapeHtml(item.version)}</td>
+          <td class="software-version">${escapeHtml(item.latest_version || "–")}</td>
+        </tr>`).join("")
+      : '<tr><td colspan="4" class="empty-state">No missing software updates.</td></tr>';
   }
 
   function updateOverviewHighlights() {
@@ -453,6 +632,7 @@
     document.getElementById("nav-software-count").textContent = softwareUpdates;
     updateOverviewHighlights();
     renderSoftwareTable();
+    renderOverviewSoftwareUpdates();
   }
 
   function renderSoftwareTable() {
@@ -537,6 +717,11 @@
       if (!softwareDevices.length) {
         document.getElementById("software-rows").innerHTML =
           `<tr><td colspan="5" class="empty-state">Could not load software inventory: ${escapeHtml(error.message)}</td></tr>`;
+      }
+      if (!softwareDataLoaded) {
+        document.getElementById("overview-update-total").textContent = "Unavailable";
+        document.getElementById("overview-update-rows").innerHTML =
+          `<tr><td colspan="4" class="empty-state">Could not load software updates: ${escapeHtml(error.message)}</td></tr>`;
       }
       if (showMessage) showToast(`Could not load software inventory: ${error.message}`, true);
     }
@@ -1365,6 +1550,21 @@
       if (!event.target.closest(".notification-control")) closeNotifications();
     });
     elements.rows.addEventListener("click", (event) => {
+      const ipToggle = event.target.closest(".ip-toggle");
+      if (ipToggle) {
+        const ipList = ipToggle.closest(".device-ip-list");
+        const expanded = ipToggle.getAttribute("aria-expanded") !== "true";
+        const deviceId = ipList.dataset.deviceId;
+        if (expanded) expandedIpDevices.add(deviceId);
+        else expandedIpDevices.delete(deviceId);
+        const entries = ipList.querySelectorAll(".device-ip-entry");
+        entries.forEach((entry, index) => {
+          if (index < entries.length - 1) entry.hidden = !expanded;
+        });
+        ipToggle.setAttribute("aria-expanded", String(expanded));
+        ipToggle.setAttribute("aria-label", `${expanded ? "Hide" : "Show"} ${entries.length - 1} additional IP address${entries.length === 2 ? "" : "es"}`);
+        return;
+      }
       const button = event.target.closest(".disk-toggle");
       if (button) {
         const diskMetrics = button.closest(".disk-metrics");

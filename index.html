@@ -83,12 +83,8 @@
       <a class="nav-link" href="#firewall" data-page="firewall"><span class="nav-icon">◈</span> Firewall <span class="nav-count" id="nav-firewall-count">–</span></a>
       <a class="nav-link" href="#software" data-page="software"><span class="nav-icon">▤</span> Software <span class="nav-count" id="nav-software-count">–</span></a>
       <a class="nav-link" href="#network-map" data-page="network-map"><span class="nav-icon">⌘</span> Network Map</a>
-      <a class="nav-link" href="#settings" data-page="settings"><span class="nav-icon">⚙</span> Settings</a>
       <div class="sidebar-label sidebar-label-spaced">SYSTEM</div>
-      <div class="sidebar-info">
-        <div class="sidebar-info-icon">i</div>
-        <p>Device and CrowdSec metrics are uploaded securely over HTTPS.</p>
-      </div>
+      <a class="nav-link" href="#settings" data-page="settings"><span class="nav-icon">⚙</span> Settings</a>
       <div class="sidebar-footer">
         <span class="status-dot"></span>
         <span>Monitoring active</span>
@@ -152,6 +148,30 @@
           <div class="summary-foot">Active CrowdSec decisions</div>
         </article>
       </section>
+      <section class="devices-section overview-table-section" aria-labelledby="overview-alerts-title">
+        <div class="section-heading">
+          <div><h2 id="overview-alerts-title">Current Alerts</h2><p>Active metric alerts and devices with stale or offline data.</p></div>
+          <span class="device-total" id="overview-alert-total">0 alerts</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">DEVICE</th><th scope="col">ALERT</th><th scope="col">DETAILS</th><th scope="col">STATUS</th></tr></thead>
+            <tbody id="overview-alert-rows"><tr><td colspan="4" class="empty-state">Loading current alerts …</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="devices-section overview-table-section" aria-labelledby="overview-updates-title">
+        <div class="section-heading">
+          <div><h2 id="overview-updates-title">Missing Software Updates</h2><p>Installed applications with a newer version available.</p></div>
+          <span class="device-total" id="overview-update-total">– updates</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">DEVICE</th><th scope="col">APPLICATION / PACKAGE</th><th scope="col">INSTALLED VERSION</th><th scope="col">LATEST AVAILABLE</th></tr></thead>
+            <tbody id="overview-update-rows"><tr><td colspan="4" class="empty-state">Loading software updates …</td></tr></tbody>
+          </table>
+        </div>
+      </section>
       </div>
 
       <section id="devices-page" hidden>
@@ -204,10 +224,20 @@
           </div>
           <button class="button button-outline" id="device-detail-back" type="button">← Back to devices</button>
         </section>
-        <section class="summary-grid device-detail-summary" id="device-detail-metrics" aria-label="Device metrics"></section>
         <section class="devices-section device-detail-section">
           <div class="section-heading">
-            <div><h2>Metric History</h2><p>Recent CPU, memory, and storage usage.</p></div>
+            <div><h2>Live Metrics</h2><p>Current readings and recent trends for this device.</p></div>
+          </div>
+          <div class="table-wrap">
+            <table class="device-metric-table">
+              <thead><tr><th scope="col">SENSOR</th><th scope="col">STATUS</th><th scope="col">MESSAGE</th><th scope="col">GRAPH</th></tr></thead>
+              <tbody id="device-detail-metrics"><tr><td colspan="4" class="empty-state">Loading device metrics …</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="devices-section device-detail-section">
+          <div class="section-heading">
+            <div><h2>Metric History</h2><p>Recent CPU, memory, storage, and network throughput.</p></div>
             <label class="history-range-label" for="device-history-range">History
               <select id="device-history-range"><option value="24">24 hours</option><option value="168">7 days</option></select>
             </label>
