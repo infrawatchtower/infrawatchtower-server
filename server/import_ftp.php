@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/alerts.php';
 
 const MAX_FILE_SIZE = 2097152;
 const HOST_ID_PATTERN = '/^[A-Za-z0-9._-]{1,128}$/';
@@ -151,6 +152,7 @@ function import_snapshot(PDO $db, string $filename, string $raw): bool
         $payload['collector_type'] = 'crowdsec';
     }
     $collectedAt = validate_payload($payload);
+    $alertEvents = [];
     $db->beginTransaction();
     try {
         $existingFile = $db->prepare('SELECT sha256 FROM imported_files WHERE filename = ?');
@@ -288,7 +290,14 @@ function import_snapshot(PDO $db, string $filename, string $raw): bool
             hash('sha256', $raw),
             gmdate('Y-m-d\TH:i:s+00:00'),
         ]);
+        if ($inserted && ($payload['collector_type'] ?? null) !== 'crowdsec') {
+            $latest = monitor_load_snapshots($db, (string)$payload['host_id'], null, 1);
+            if ($latest) {
+                $alertEvents = monitor_update_alert_states($db, $latest[0]);
+            }
+        }
         $db->commit();
+        monitor_dispatch_alert_events($db, $alertEvents);
         return $inserted;
     } catch (Throwable $error) {
         if ($db->inTransaction()) {

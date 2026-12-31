@@ -52,6 +52,21 @@
       <span class="topbar-divider"></span>
       <span class="topbar-user" id="topbar-username"></span>
       <button class="text-button" id="logout-button" type="button">Sign out</button>
+      <div class="notification-control">
+        <button class="icon-button notification-button" id="notification-button" type="button" aria-label="Notifications, no active alerts" aria-expanded="false" aria-controls="notification-panel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"></path></svg>
+          <span class="notification-count" id="notification-count" hidden>0</span>
+        </button>
+        <section class="notification-panel" id="notification-panel" aria-label="Current alerts" hidden>
+          <div class="notification-panel-heading">
+            <strong>Current alerts</strong>
+            <span id="notification-summary">No active alerts</span>
+          </div>
+          <div class="notification-list" id="notification-list" role="list">
+            <p class="notification-empty">No active metric alerts.</p>
+          </div>
+        </section>
+      </div>
       <button class="icon-button" id="refresh-button" type="button" aria-label="Refresh data" title="Refresh">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg>
       </button>
@@ -122,6 +137,11 @@
           <div class="summary-foot">Stale or offline devices</div>
         </article>
         <article class="summary-card">
+          <div class="summary-top"><span class="summary-label">METRIC ALERTS</span><span class="summary-icon icon-red">⌁</span></div>
+          <div class="summary-value" id="overview-metric-alerts">–</div>
+          <div class="summary-foot">CPU, memory, or disk limits exceeded</div>
+        </article>
+        <article class="summary-card">
           <div class="summary-top"><span class="summary-label">SOFTWARE UPDATES</span><span class="summary-icon icon-orange">↑</span></div>
           <div class="summary-value" id="overview-software-updates">–</div>
           <div class="summary-foot">Applications with updates available</div>
@@ -173,6 +193,47 @@
           <span class="legend-note">Status is based on the time of the latest upload.</span>
         </div>
       </section>
+      </section>
+
+      <section id="device-detail-page" hidden>
+        <section class="page-heading device-detail-heading">
+          <div>
+            <div class="eyebrow">INFRASTRUCTURE <span>/</span> DEVICES <span>/</span> DEVICE OVERVIEW</div>
+            <h1 id="device-detail-title">Device overview</h1>
+            <p class="page-subtitle" id="device-detail-subtitle">Current metrics and recent history.</p>
+          </div>
+          <button class="button button-outline" id="device-detail-back" type="button">← Back to devices</button>
+        </section>
+        <section class="summary-grid device-detail-summary" id="device-detail-metrics" aria-label="Device metrics"></section>
+        <section class="devices-section device-detail-section">
+          <div class="section-heading">
+            <div><h2>Metric History</h2><p>Recent CPU, memory, and storage usage.</p></div>
+            <label class="history-range-label" for="device-history-range">History
+              <select id="device-history-range"><option value="24">24 hours</option><option value="168">7 days</option></select>
+            </label>
+          </div>
+          <div id="device-history-charts" class="device-history-charts"><p class="empty-state">Loading device history …</p></div>
+        </section>
+        <section class="devices-section device-detail-section">
+          <div class="section-heading">
+            <div><h2>Alert Limits</h2><p>Set a percentage limit per device and per reported disk. An alert activates at or above the limit.</p></div>
+          </div>
+          <form id="device-threshold-form" class="threshold-form">
+            <div id="device-threshold-fields" class="threshold-fields"></div>
+            <div class="threshold-actions">
+              <span id="device-threshold-status" role="status"></span>
+              <button class="button button-primary" id="device-threshold-save" type="submit">Save alert limits</button>
+            </div>
+          </form>
+        </section>
+        <section class="devices-section device-detail-section">
+          <div class="section-heading"><div><h2>Containers</h2><p>Latest container state reported by this device.</p></div></div>
+          <div class="table-wrap">
+            <table><thead><tr><th>NAME</th><th>IMAGE</th><th>STATE</th><th>STATUS</th></tr></thead>
+              <tbody id="device-container-rows"><tr><td colspan="4" class="empty-state">Loading containers …</td></tr></tbody>
+            </table>
+          </div>
+        </section>
       </section>
 
       <section id="firewall-page" hidden>
@@ -348,8 +409,23 @@
           <div>
             <div class="eyebrow">SYSTEM <span>/</span> ADMINISTRATION</div>
             <h1>Settings</h1>
-            <p class="page-subtitle">Manage collector access keys and your administrator password.</p>
+            <p class="page-subtitle">Manage alert delivery, collector access keys, and your administrator password.</p>
           </div>
+        </section>
+        <section class="devices-section settings-section">
+          <div class="section-heading">
+            <div><h2>Alert Webhook</h2><p>Send webhook events when a device limit is crossed or returns to normal.</p></div>
+          </div>
+          <form id="webhook-form" class="webhook-form">
+            <label for="webhook-url">HTTPS webhook URL</label>
+            <input id="webhook-url" type="url" maxlength="2048" placeholder="https://example.com/webhook" autocomplete="off">
+            <div class="webhook-actions">
+              <span id="webhook-status" role="status">No webhook configured.</span>
+              <button class="button button-outline" id="webhook-test" type="button" disabled>Send test</button>
+              <button class="button button-primary" id="webhook-save" type="submit">Save webhook</button>
+            </div>
+            <p class="settings-policy">Only HTTPS webhook URLs on port 443 resolving to public IPv4 addresses are accepted. Delivery is attempted on alert state changes; failed deliveries are written to the server log.</p>
+          </form>
         </section>
         <section class="devices-section settings-section">
           <div class="section-heading">

@@ -92,6 +92,14 @@ Supported types: `router`, `switch`, `gateway`, `vpn`, `server`, `firewall`, `cl
 
 The Software table supports filtering across the full inventory, sorting by each column, and pagination (10, 25, 50, or all rows). The Software navigation count shows the number of applications with updates available. The overview highlights stale/offline devices, available software updates, and active CrowdSec decisions.
 
+### Device details and metric alerts
+
+Select a device name in the Devices table to open its current metrics, recent CPU/memory/disk history, and reported containers. Configure CPU, memory, and per-mountpoint disk thresholds from that device page. A limit is active when a reported value is greater than or equal to it; the Overview and Devices page show active threshold alerts.
+
+The top-bar notification bell shows the current active metric alerts. Select an alert to open its device overview.
+
+An optional HTTPS webhook can be configured from **Settings**. It receives JSON `threshold_exceeded` and `threshold_cleared` events when a device crosses a configured limit or returns below it, and can be tested from Settings. The payload includes the host ID/name, metric key and label, current percentage, threshold, and UTC timestamp. Delivery is attempted on state changes; failures are logged by the server and do not interrupt collector ingestion. Webhook URLs must use HTTPS on port 443 and resolve only to public IPv4 addresses.
+
 ## Safety and Operation
 
 - Protect the upload endpoint with HTTPS at the public reverse proxy. The server's built-in Nginx listens on HTTP for internal proxying; it does not itself configure TLS.

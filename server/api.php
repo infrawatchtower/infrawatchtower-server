@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/network_map.php';
 require_once __DIR__ . '/auth_session.php';
+require_once __DIR__ . '/alerts.php';
 
 function respond(array $data, int $status = 200): never
 {
@@ -51,6 +52,7 @@ try {
                     ];
                 }
             }
+            $device['threshold_alerts'] = monitor_alerts_for_snapshot($db, $device);
             $devices[] = $device;
         }
         usort($devices, static fn(array $a, array $b): int => strcasecmp($a['hostname'], $b['hostname']));
@@ -110,6 +112,32 @@ try {
 
     if ($endpoint === 'network-map') {
         respond(network_map_load($db));
+    }
+
+    if (preg_match('~^hosts/([A-Za-z0-9._-]{1,128})/alerts$~', $endpoint, $matches)) {
+        $hostId = $matches[1];
+        $latest = monitor_load_snapshots($db, $hostId, null, 1);
+        if (!$latest) {
+            respond(['error' => 'Gerät nicht gefunden.'], 404);
+        }
+        $thresholds = ['cpu_percent' => null, 'ram_percent' => null, 'disks' => []];
+        $statement = $db->prepare(
+            'SELECT metric_key, threshold FROM host_alert_thresholds WHERE host_id = ?'
+        );
+        $statement->execute([$hostId]);
+        foreach ($statement->fetchAll() as $row) {
+            $metricKey = (string)$row['metric_key'];
+            if ($metricKey === 'cpu_percent' || $metricKey === 'ram_percent') {
+                $thresholds[$metricKey] = (float)$row['threshold'];
+            } elseif (str_starts_with($metricKey, 'disk:')) {
+                $thresholds['disks'][substr($metricKey, 5)] = (float)$row['threshold'];
+            }
+        }
+        respond([
+            'host_id' => $hostId,
+            'thresholds' => $thresholds,
+            'alerts' => monitor_alerts_for_snapshot($db, $latest[0]),
+        ]);
     }
 
     if (preg_match('~^hosts/([A-Za-z0-9._-]{1,128})/history$~', $endpoint, $matches)) {

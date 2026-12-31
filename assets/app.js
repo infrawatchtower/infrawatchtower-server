@@ -8,6 +8,8 @@
     toast: document.getElementById("toast")
   };
   let devices = [];
+  let selectedDeviceId = "";
+  let deviceDetailRequest = 0;
   const expandedDiskDevices = new Set();
   let firewalls = [];
   let softwareDevices = [];
@@ -92,6 +94,39 @@
     toastTimer = setTimeout(() => elements.toast.classList.remove("visible"), 4500);
   }
 
+  function closeNotifications() {
+    document.getElementById("notification-panel").hidden = true;
+    document.getElementById("notification-button").setAttribute("aria-expanded", "false");
+  }
+
+  function updateNotifications() {
+    const activeAlerts = devices.flatMap((device) =>
+      (Array.isArray(device.threshold_alerts) ? device.threshold_alerts : [])
+        .filter((alert) => alert.active)
+        .map((alert) => ({ device, alert })));
+    const count = document.getElementById("notification-count");
+    const button = document.getElementById("notification-button");
+    count.textContent = activeAlerts.length > 99 ? "99+" : String(activeAlerts.length);
+    count.hidden = activeAlerts.length === 0;
+    button.setAttribute("aria-label", `Notifications, ${activeAlerts.length} active alert${activeAlerts.length === 1 ? "" : "s"}`);
+    document.getElementById("notification-summary").textContent =
+      `${activeAlerts.length} active ${activeAlerts.length === 1 ? "alert" : "alerts"}`;
+    document.getElementById("notification-list").innerHTML = activeAlerts.length
+      ? activeAlerts.map(({ device, alert }) => {
+        const label = alert.metric_key === "cpu_percent"
+          ? "CPU"
+          : alert.metric_key === "ram_percent"
+            ? "Memory"
+            : `Disk ${alert.metric_key.slice(5)}`;
+        return `<button class="notification-item" type="button" role="listitem" data-host-id="${escapeHtml(device.host_id)}">
+          <span class="notification-item-top"><strong>${escapeHtml(device.hostname)}</strong><span>Open device →</span></span>
+          <span class="notification-item-metric">${escapeHtml(label)}</span>
+          <span class="notification-item-value">${Number(alert.value).toFixed(1)}% <i>· limit ${Number(alert.threshold).toFixed(1)}%</i></span>
+        </button>`;
+      }).join("")
+      : '<p class="notification-empty">No active metric alerts.</p>';
+  }
+
   function renderMetric(value, used, total) {
     const actual = clamp(value);
     const size = total > 0 ? `${formatBytes(used)} / ${formatBytes(total)}` : "";
@@ -129,8 +164,10 @@
       : '<span class="docker-none">Not reported</span>';
     const kind = /synology|ds|disk|nas/i.test(`${device.platform} ${device.hostname}`) ? "nas" : "";
     const icon = kind ? "▤" : "▣";
+    const activeAlerts = (Array.isArray(device.threshold_alerts) ? device.threshold_alerts : [])
+      .filter((alert) => alert.active).length;
     return `<tr>
-      <td><div class="device-name"><span class="device-icon ${kind}">${icon}</span><div><div class="device-title">${escapeHtml(device.hostname)}</div><div class="device-meta">${escapeHtml(device.platform || "Unknown platform")}</div></div></div></td>
+      <td><div class="device-name"><span class="device-icon ${kind}">${icon}</span><div><a class="device-title device-link" href="#device/${encodeURIComponent(device.host_id)}">${escapeHtml(device.hostname)}</a><div class="device-meta">${escapeHtml(device.platform || "Unknown platform")}${activeAlerts ? ` · <span class="metric-alert-inline">${activeAlerts} alert${activeAlerts === 1 ? "" : "s"}</span>` : ""}</div></div></div></td>
       <td>${ipCell}</td>
       <td><span class="status-pill ${statusClass}"><i></i>${status}</span></td>
       <td>${renderMetric(device.cpu_percent)}</td>
@@ -153,6 +190,174 @@
     elements.rows.innerHTML = filtered.map(renderDevice).join("");
   }
 
+  function renderDeviceSummaryCard(label, value, note, variant = "icon-blue") {
+    return `<article class="summary-card">
+      <div class="summary-top"><span class="summary-label">${escapeHtml(label)}</span><span class="summary-icon ${variant}">◉</span></div>
+      <div class="summary-value">${value}</div><div class="summary-foot">${escapeHtml(note)}</div>
+    </article>`;
+  }
+
+  function renderHistoryChart(samples, metricKey, label, color) {
+    const values = samples.map((sample) => {
+      if (metricKey.startsWith("disk:")) {
+        const mountpoint = metricKey.slice(5);
+        const disk = (Array.isArray(sample.disks) ? sample.disks : []).find((item) => item.mountpoint === mountpoint);
+        return disk ? Number(disk.percent) : null;
+      }
+      return Number(sample[metricKey]);
+    }).filter((value) => Number.isFinite(value));
+    const chartSamples = samples.filter((sample) => metricKey.startsWith("disk:")
+      ? (Array.isArray(sample.disks) ? sample.disks : []).some((disk) => disk.mountpoint === metricKey.slice(5))
+      : Number.isFinite(Number(sample[metricKey])));
+    if (!values.length) return "";
+    const width = 720;
+    const height = 150;
+    const left = 34;
+    const right = 10;
+    const top = 12;
+    const bottom = 25;
+    const plotWidth = width - left - right;
+    const plotHeight = height - top - bottom;
+    const points = values.map((value, index) => {
+      const x = left + (values.length === 1 ? plotWidth / 2 : index * plotWidth / (values.length - 1));
+      const y = top + (100 - clamp(value)) * plotHeight / 100;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(" ");
+    const lastValue = values[values.length - 1];
+    const firstAt = new Date(chartSamples[0].collected_at);
+    const lastAt = new Date(chartSamples[chartSamples.length - 1].collected_at);
+    const labelTime = (date) => Number.isNaN(date.getTime()) ? "–" : date.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const guides = [0, 50, 100].map((value) => {
+      const y = top + (100 - value) * plotHeight / 100;
+      return `<line class="history-grid-line" x1="${left}" y1="${y}" x2="${width - right}" y2="${y}"></line><text class="history-axis-label" x="${left - 7}" y="${y + 3}">${value}%</text>`;
+    }).join("");
+    return `<article class="history-chart">
+      <div class="history-chart-heading"><strong>${escapeHtml(label)}</strong><span>${lastValue.toFixed(1)}% latest</span></div>
+      <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(label)} usage history, latest ${lastValue.toFixed(1)} percent">
+        ${guides}<polyline points="${points}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>
+        <text class="history-axis-label" x="${left}" y="${height - 5}">${escapeHtml(labelTime(firstAt))}</text>
+        <text class="history-axis-label" x="${width - right}" y="${height - 5}" text-anchor="end">${escapeHtml(labelTime(lastAt))}</text>
+      </svg>
+    </article>`;
+  }
+
+  function renderDeviceDetail(device, samples, alertData) {
+    const thresholdAlerts = Array.isArray(alertData.alerts) ? alertData.alerts : [];
+    const activeByKey = new Map(thresholdAlerts.map((alert) => [alert.metric_key, alert.active]));
+    const [status, statusClass] = deviceStatus(device);
+    const disks = Array.isArray(device.disks) ? device.disks : [];
+    const addresses = Array.isArray(device.ip_addresses) ? device.ip_addresses : [];
+    const network = samples.length > 1 ? (() => {
+      const newer = samples[samples.length - 1];
+      const older = samples[samples.length - 2];
+      const elapsed = (new Date(newer.collected_at).getTime() - new Date(older.collected_at).getTime()) / 1000;
+      if (!(elapsed > 0) || newer.net_bytes_recv < older.net_bytes_recv || newer.net_bytes_sent < older.net_bytes_sent) return null;
+      return {
+        rx: (newer.net_bytes_recv - older.net_bytes_recv) / elapsed,
+        tx: (newer.net_bytes_sent - older.net_bytes_sent) / elapsed
+      };
+    })() : null;
+    const statusValue = `<span class="status-pill ${statusClass}"><i></i>${status}</span>`;
+    const cpuAlert = activeByKey.get("cpu_percent") ? " · ALERT" : "";
+    const ramAlert = activeByKey.get("ram_percent") ? " · ALERT" : "";
+    const cards = [
+      renderDeviceSummaryCard("STATUS", statusValue, `Collected ${formatAge(device.collected_at).label}`, statusClass === "status-online" ? "icon-green" : "icon-orange"),
+      renderDeviceSummaryCard("CPU", `${clamp(device.cpu_percent).toFixed(1)}%`, `CPU usage${cpuAlert}`, activeByKey.get("cpu_percent") ? "icon-red" : "icon-blue"),
+      renderDeviceSummaryCard("MEMORY", `${clamp(device.ram_percent).toFixed(1)}%`, `${formatBytes(device.ram_used)} / ${formatBytes(device.ram_total)}${ramAlert}`, activeByKey.get("ram_percent") ? "icon-red" : "icon-purple"),
+      ...disks.map((disk) => {
+        const key = `disk:${disk.mountpoint}`;
+        const overLimit = activeByKey.get(key);
+        return renderDeviceSummaryCard(
+          `DISK · ${disk.mountpoint}`,
+          `${clamp(disk.percent).toFixed(1)}%`,
+          `${formatBytes(disk.used)} / ${formatBytes(disk.total)}${overLimit ? " · ALERT" : ""}`,
+          overLimit ? "icon-red" : "icon-orange"
+        );
+      }),
+      renderDeviceSummaryCard("NETWORK", network
+        ? `↓ ${escapeHtml(formatBytes(network.rx))}/s`
+        : "Waiting for metrics", network
+        ? `↑ ${escapeHtml(formatBytes(network.tx))}/s · ${escapeHtml(formatBytes(device.net_bytes_recv))} received · ${escapeHtml(formatBytes(device.net_bytes_sent))} sent`
+        : "Needs two samples", "icon-green"),
+      renderDeviceSummaryCard("IP ADDRESSES", addresses.length
+        ? addresses.map(escapeHtml).join("<br>")
+        : "Not reported", device.platform || "Unknown platform", "icon-purple"),
+      renderDeviceSummaryCard("DOCKER", device.docker_available
+        ? `${Number(device.containers_running) || 0} running`
+        : "Unavailable", `${Number(device.containers_stopped) || 0} stopped`, "icon-blue")
+    ];
+    document.getElementById("device-detail-title").textContent = device.hostname;
+    document.getElementById("device-detail-subtitle").textContent =
+      `${device.platform || "Unknown platform"} · Host ID ${device.host_id} · Last report ${formatAge(device.collected_at).detail || "unknown"}`;
+    document.getElementById("device-detail-metrics").innerHTML = cards.join("");
+    const diskMounts = [...new Set(samples.flatMap((sample) =>
+      (Array.isArray(sample.disks) ? sample.disks : []).map((disk) => disk.mountpoint)))];
+    document.getElementById("device-history-charts").innerHTML = samples.length
+      ? [
+        renderHistoryChart(samples, "cpu_percent", "CPU", "#4482c6"),
+        renderHistoryChart(samples, "ram_percent", "Memory", "#8463d4"),
+        ...diskMounts.map((mountpoint) => renderHistoryChart(samples, `disk:${mountpoint}`, `Disk ${mountpoint}`, "#dc8c38"))
+      ].filter(Boolean).join("") || '<p class="empty-state">No metric history is available for this period.</p>'
+      : '<p class="empty-state">No metric history is available for this period.</p>';
+    renderDeviceThresholds(device, alertData);
+    const containers = Array.isArray(device.containers) ? device.containers : [];
+    document.getElementById("device-container-rows").innerHTML = containers.length
+      ? containers.map((container) => `<tr><td>${escapeHtml(container.name)}</td><td>${escapeHtml(container.image)}</td><td>${escapeHtml(container.state)}</td><td>${escapeHtml(container.status)}</td></tr>`).join("")
+      : `<tr><td colspan="4" class="empty-state">${device.docker_available ? "No containers reported." : "Container metrics are unavailable on this device."}</td></tr>`;
+  }
+
+  function renderDeviceThresholds(device, alertData) {
+    const thresholds = alertData.thresholds || { cpu_percent: null, ram_percent: null, disks: {} };
+    const alerts = new Map((Array.isArray(alertData.alerts) ? alertData.alerts : [])
+      .map((alert) => [alert.metric_key, alert]));
+    const fields = [
+      { key: "cpu_percent", label: "CPU usage" },
+      { key: "ram_percent", label: "Memory usage" },
+      ...(Array.isArray(device.disks) ? device.disks.map((disk) => ({
+        key: `disk:${disk.mountpoint}`,
+        label: `Disk ${disk.mountpoint}`,
+        value: thresholds.disks?.[disk.mountpoint] ?? null
+      })) : [])
+    ];
+    document.getElementById("device-threshold-fields").innerHTML = fields.map((field) => {
+      const value = field.value ?? thresholds[field.key] ?? null;
+      const alert = alerts.get(field.key);
+      return `<label class="threshold-field">
+        <span>${escapeHtml(field.label)}${alert?.active ? ' <em class="threshold-active">Active</em>' : ""}</span>
+        <span class="threshold-input-wrap"><input type="number" min="1" max="100" step="0.1" inputmode="decimal" data-threshold-key="${escapeHtml(field.key)}" value="${value === null ? "" : escapeHtml(value)}" placeholder="Off"><b>%</b></span>
+      </label>`;
+    }).join("");
+    const activeCount = [...alerts.values()].filter((alert) => alert.active).length;
+    document.getElementById("device-threshold-status").textContent =
+      activeCount ? `${activeCount} active threshold alerts.` : "No active threshold alerts.";
+  }
+
+  async function refreshDeviceDetail() {
+    if (!selectedDeviceId || !dashboardStarted) return;
+    const device = devices.find((item) => item.host_id === selectedDeviceId);
+    if (!device) return;
+    const requestId = ++deviceDetailRequest;
+    const hours = document.getElementById("device-history-range").value;
+    const base = `/api.php?endpoint=hosts/${encodeURIComponent(selectedDeviceId)}`;
+    try {
+      const [historyResponse, alertsResponse] = await Promise.all([
+        fetch(`${base}/history&hours=${encodeURIComponent(hours)}`, { headers: { Accept: "application/json" }, cache: "no-store" }),
+        fetch(`${base}/alerts`, { headers: { Accept: "application/json" }, cache: "no-store" })
+      ]);
+      if (historyResponse.status === 401 || alertsResponse.status === 401) showAuthScreen();
+      const [history, alerts] = await Promise.all([historyResponse.json(), alertsResponse.json()]);
+      if (!historyResponse.ok) throw new Error(history.error || `History API responded with HTTP ${historyResponse.status}`);
+      if (!alertsResponse.ok) throw new Error(alerts.error || `Alert API responded with HTTP ${alertsResponse.status}`);
+      if (requestId !== deviceDetailRequest || selectedDeviceId !== device.host_id) return;
+      renderDeviceDetail(device, Array.isArray(history.samples) ? history.samples : [], alerts);
+    } catch (error) {
+      if (requestId !== deviceDetailRequest) return;
+      document.getElementById("device-history-charts").innerHTML =
+        `<p class="empty-state">Could not load device history: ${escapeHtml(error.message)}</p>`;
+      showToast(`Could not load device details: ${error.message}`, true);
+    }
+  }
+
   function renderSummary(data) {
     devices = Array.isArray(data.devices) ? data.devices : [];
     const online = devices.filter((device) => deviceStatus(device)[0] === "Online").length;
@@ -172,6 +377,10 @@
     document.getElementById("container-caption").textContent = "Running";
     document.getElementById("stopped-caption").textContent = stopped ? `· ${stopped} stopped` : "";
     document.getElementById("nav-device-count").textContent = devices.length;
+    const alertCount = devices.reduce((sum, device) =>
+      sum + (Array.isArray(device.threshold_alerts) ? device.threshold_alerts.filter((alert) => alert.active).length : 0), 0);
+    document.getElementById("overview-metric-alerts").textContent = alertCount;
+    updateNotifications();
     updateOverviewHighlights();
     render();
     if (networkMapLoaded && !mapDirty) renderNetworkMap(networkMap);
@@ -508,6 +717,11 @@
         if (!response.ok) throw new Error(data.error || `API responded with HTTP ${response.status}`);
         renderCollectorKeys(data.keys);
         renderCountryPolicy(data.country_policy, data.country_codes);
+        document.getElementById("webhook-url").value = data.webhook_url || "";
+        document.getElementById("webhook-status").textContent = data.webhook_url
+          ? "Webhook configured. Alerts are sent when a threshold changes state."
+          : "No webhook configured.";
+        document.getElementById("webhook-test").disabled = !data.webhook_url;
       } catch (error) {
         document.getElementById("collector-key-rows").innerHTML =
           `<tr><td colspan="4" class="empty-state">Could not load collector keys: ${escapeHtml(error.message)}</td></tr>`;
@@ -687,6 +901,65 @@
         showToast("Password updated. Other sessions have been signed out.");
       } catch (error) {
         showToast(`Could not update password: ${error.message}`, true);
+      }
+    });
+
+    document.getElementById("webhook-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = document.getElementById("webhook-save");
+      button.disabled = true;
+      try {
+        const url = document.getElementById("webhook-url").value.trim();
+        await settingsAction({ action: "set_webhook", url });
+        document.getElementById("webhook-status").textContent = url
+          ? "Webhook saved. Alerts are sent when a threshold changes state."
+          : "Webhook disabled.";
+        document.getElementById("webhook-test").disabled = !url;
+        showToast(url ? "Alert webhook saved." : "Alert webhook disabled.");
+      } catch (error) {
+        showToast(`Could not save webhook: ${error.message}`, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    document.getElementById("webhook-test").addEventListener("click", async () => {
+      const button = document.getElementById("webhook-test");
+      button.disabled = true;
+      try {
+        await settingsAction({ action: "test_webhook" });
+        showToast("Webhook test delivered.");
+      } catch (error) {
+        showToast(`Webhook test failed: ${error.message}`, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    document.getElementById("device-threshold-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!selectedDeviceId) return;
+      const button = document.getElementById("device-threshold-save");
+      const thresholds = { cpu_percent: null, ram_percent: null, disks: {} };
+      document.querySelectorAll("[data-threshold-key]").forEach((input) => {
+        const value = input.value.trim() === "" ? null : Number(input.value);
+        const key = input.dataset.thresholdKey;
+        if (key === "cpu_percent" || key === "ram_percent") thresholds[key] = value;
+        else thresholds.disks[key.slice(5)] = value;
+      });
+      button.disabled = true;
+      try {
+        await settingsAction({
+          action: "set_host_thresholds",
+          host_id: selectedDeviceId,
+          thresholds
+        });
+        showToast("Device alert limits saved.");
+        await refresh();
+      } catch (error) {
+        showToast(`Could not save alert limits: ${error.message}`, true);
+      } finally {
+        button.disabled = false;
       }
     });
 
@@ -998,26 +1271,30 @@
     await refreshFirewall(showMessage);
     if (!dashboardStarted) return;
     await refreshSoftware(showMessage);
+    if (selectedDeviceId) await refreshDeviceDetail();
   }
 
   function activatePage(page, scroll = true) {
     document.getElementById("overview-page").hidden = page !== "overview";
     document.getElementById("devices-page").hidden = page !== "devices";
+    document.getElementById("device-detail-page").hidden = page !== "device-detail";
     document.getElementById("firewall-page").hidden = page !== "firewall";
     document.getElementById("software-page").hidden = page !== "software";
     document.getElementById("network-map-page").hidden = page !== "network-map";
     document.getElementById("settings-page").hidden = page !== "settings";
-    const activeHref = page === "devices" ? "#devices"
-      : page === "firewall" ? "#firewall"
-        : page === "software" ? "#software"
-          : page === "network-map" ? "#network-map"
-            : page === "settings" ? "#settings" : "#overview";
-    const activeLink = document.querySelector(`.nav-link[data-page="${page}"][href="${activeHref}"]`);
+    const navPage = page === "device-detail" ? "devices" : page;
+    const activeHref = navPage === "devices" ? "#devices"
+      : navPage === "firewall" ? "#firewall"
+        : navPage === "software" ? "#software"
+          : navPage === "network-map" ? "#network-map"
+            : navPage === "settings" ? "#settings" : "#overview";
+    const activeLink = document.querySelector(`.nav-link[data-page="${navPage}"][href="${activeHref}"]`);
     document.querySelectorAll(".nav-link[data-page]").forEach((item) => {
       item.classList.toggle("active", item === activeLink);
     });
     if (page === "network-map" && !networkMapLoaded) refreshNetworkMap();
     if (page === "settings") loadSettings();
+    if (page === "device-detail") refreshDeviceDetail();
     if (!scroll) return;
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -1027,6 +1304,8 @@
     if (!link) return;
     event.preventDefault();
     const href = link.getAttribute("href");
+    selectedDeviceId = "";
+    closeNotifications();
     activatePage(link.dataset.page);
     window.history.pushState(null, "", href);
     closeMobileNav();
@@ -1049,40 +1328,82 @@
   });
   backdrop.addEventListener("click", closeMobileNav);
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeMobileNav();
+    if (event.key === "Escape") {
+      closeMobileNav();
+      closeNotifications();
+    }
   });
   function pageFromHash(href) {
-    return href === "#devices" ? "devices"
-      : href === "#firewall" ? "firewall"
-      : href === "#software" ? "software"
-        : href === "#network-map" ? "network-map"
-          : href === "#settings" ? "settings" : "overview";
+    return href === "#devices" ? { page: "devices", hostId: "" }
+      : href === "#firewall" ? { page: "firewall", hostId: "" }
+        : href === "#software" ? { page: "software", hostId: "" }
+          : href === "#network-map" ? { page: "network-map", hostId: "" }
+            : href === "#settings" ? { page: "settings", hostId: "" }
+              : (() => {
+                const match = href.match(/^#device\/([A-Za-z0-9._-]{1,128})$/);
+                return match ? { page: "device-detail", hostId: match[1] } : { page: "overview", hostId: "" };
+              })();
   }
 
   function startDashboard() {
     sidebar.addEventListener("click", navigate);
+    document.getElementById("notification-button").addEventListener("click", () => {
+      const panel = document.getElementById("notification-panel");
+      panel.hidden = !panel.hidden;
+      document.getElementById("notification-button").setAttribute("aria-expanded", String(!panel.hidden));
+    });
+    document.getElementById("notification-list").addEventListener("click", (event) => {
+      const item = event.target.closest(".notification-item");
+      if (!item) return;
+      selectedDeviceId = item.dataset.hostId;
+      const href = `#device/${encodeURIComponent(selectedDeviceId)}`;
+      closeNotifications();
+      activatePage("device-detail");
+      window.history.pushState(null, "", href);
+    });
+    document.addEventListener("click", (event) => {
+      if (!event.target.closest(".notification-control")) closeNotifications();
+    });
     elements.rows.addEventListener("click", (event) => {
       const button = event.target.closest(".disk-toggle");
-      if (!button) return;
-      const diskMetrics = button.closest(".disk-metrics");
-      const expanded = button.getAttribute("aria-expanded") !== "true";
-      const deviceName = diskMetrics.dataset.deviceName;
-      if (expanded) expandedDiskDevices.add(deviceName);
-      else expandedDiskDevices.delete(deviceName);
-      diskMetrics.querySelectorAll(".disk-metric").forEach((disk, index) => {
-        if (index > 0) disk.hidden = !expanded;
-      });
-      button.setAttribute("aria-expanded", String(expanded));
-      const additionalDiskCount = diskMetrics.querySelectorAll(".disk-metric").length - 1;
-      button.setAttribute("aria-label", `${expanded ? "Hide" : "Show"} ${additionalDiskCount} additional disk${additionalDiskCount === 1 ? "" : "s"}`);
+      if (button) {
+        const diskMetrics = button.closest(".disk-metrics");
+        const expanded = button.getAttribute("aria-expanded") !== "true";
+        const deviceName = diskMetrics.dataset.deviceName;
+        if (expanded) expandedDiskDevices.add(deviceName);
+        else expandedDiskDevices.delete(deviceName);
+        diskMetrics.querySelectorAll(".disk-metric").forEach((disk, index) => {
+          if (index > 0) disk.hidden = !expanded;
+        });
+        button.setAttribute("aria-expanded", String(expanded));
+        const additionalDiskCount = diskMetrics.querySelectorAll(".disk-metric").length - 1;
+        button.setAttribute("aria-label", `${expanded ? "Hide" : "Show"} ${additionalDiskCount} additional disk${additionalDiskCount === 1 ? "" : "s"}`);
+        return;
+      }
+      const link = event.target.closest(".device-link");
+      if (!link) return;
+      event.preventDefault();
+      const route = pageFromHash(link.getAttribute("href"));
+      selectedDeviceId = route.hostId;
+      activatePage(route.page);
+      window.history.pushState(null, "", link.getAttribute("href"));
     });
     window.addEventListener("popstate", () => {
-      const href = window.location.hash;
-      activatePage(pageFromHash(href), false);
+      const route = pageFromHash(window.location.hash);
+      selectedDeviceId = route.hostId;
+      closeNotifications();
+      activatePage(route.page, false);
       closeMobileNav();
     });
-    const initialHash = window.location.hash;
-    activatePage(pageFromHash(initialHash), false);
+    const initialRoute = pageFromHash(window.location.hash);
+    selectedDeviceId = initialRoute.hostId;
+    activatePage(initialRoute.page, false);
+    document.getElementById("device-detail-back").addEventListener("click", () => {
+      selectedDeviceId = "";
+      activatePage("devices");
+      window.history.pushState(null, "", "#devices");
+    });
+    document.getElementById("device-history-range").addEventListener("change", refreshDeviceDetail);
     elements.search.addEventListener("input", render);
     document.getElementById("software-filter").addEventListener("input", () => {
       softwarePage = 1;

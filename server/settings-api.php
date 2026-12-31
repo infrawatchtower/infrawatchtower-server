@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/auth_session.php';
 require_once __DIR__ . '/geo_policy.php';
+require_once __DIR__ . '/alerts.php';
 
 function settings_respond(array $data, int $status = 200): never
 {
@@ -74,6 +75,9 @@ try {
                 'mode' => $geoSettings['mode'],
                 'countries' => $policyCountries,
             ],
+            'webhook_url' => (string)$db->query(
+                'SELECT webhook_url FROM webhook_settings WHERE id = 1'
+            )->fetchColumn(),
             'country_codes' => geo_country_codes(),
         ]);
     }
@@ -143,6 +147,111 @@ try {
                 'countries' => array_values($countries),
             ],
         ]);
+    }
+
+    if ($action === 'set_host_thresholds') {
+        $hostId = $data['host_id'] ?? null;
+        $thresholds = $data['thresholds'] ?? null;
+        if (!is_string($hostId) || !preg_match('/^[A-Za-z0-9._-]{1,128}$/D', $hostId)
+            || !is_array($thresholds)
+            || !array_key_exists('cpu_percent', $thresholds)
+            || !array_key_exists('ram_percent', $thresholds)
+            || !is_array($thresholds['disks'] ?? null)) {
+            settings_respond(['error' => 'Device and CPU, memory, and disk thresholds are required.'], 400);
+        }
+        $latest = monitor_load_snapshots($db, $hostId, null, 1);
+        if (!$latest) {
+            settings_respond(['error' => 'Device not found.'], 404);
+        }
+        $validMounts = array_fill_keys(
+            array_map(static fn(array $disk): string => (string)$disk['mountpoint'], $latest[0]['disks']),
+            true
+        );
+        $configured = [];
+        foreach (['cpu_percent', 'ram_percent'] as $metricKey) {
+            $value = $thresholds[$metricKey];
+            if ($value !== null) {
+                if ((!is_int($value) && !is_float($value)) || !is_finite((float)$value)
+                    || $value < 1 || $value > 100) {
+                    settings_respond(['error' => 'Thresholds must be between 1 and 100 percent, or empty.'], 400);
+                }
+                $configured[$metricKey] = (float)$value;
+            }
+        }
+        foreach ($thresholds['disks'] as $mountpoint => $value) {
+            if (!is_string($mountpoint) || !isset($validMounts[$mountpoint])) {
+                settings_respond(['error' => 'Disk thresholds must refer to a currently reported mount point.'], 400);
+            }
+            if ($value !== null) {
+                if ((!is_int($value) && !is_float($value)) || !is_finite((float)$value)
+                    || $value < 1 || $value > 100) {
+                    settings_respond(['error' => 'Thresholds must be between 1 and 100 percent, or empty.'], 400);
+                }
+                $configured['disk:' . $mountpoint] = (float)$value;
+            }
+        }
+        $db->beginTransaction();
+        try {
+            $delete = $db->prepare('DELETE FROM host_alert_thresholds WHERE host_id = ?');
+            $delete->execute([$hostId]);
+            $insert = $db->prepare(
+                'INSERT INTO host_alert_thresholds (host_id, metric_key, threshold) VALUES (?, ?, ?)'
+            );
+            foreach ($configured as $metricKey => $value) {
+                $insert->execute([$hostId, $metricKey, $value]);
+            }
+            $events = monitor_update_alert_states($db, $latest[0]);
+            $db->commit();
+        } catch (Throwable $error) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $error;
+        }
+        monitor_dispatch_alert_events($db, $events);
+        settings_respond(['status' => 'saved']);
+    }
+
+    if ($action === 'set_webhook') {
+        $url = $data['url'] ?? null;
+        if (!is_string($url) || strlen($url) > 2048) {
+            settings_respond(['error' => 'Webhook URL must be a string of at most 2048 characters.'], 400);
+        }
+        $url = trim($url);
+        if ($url !== '') {
+            try {
+                monitor_resolve_webhook($url);
+            } catch (RuntimeException $error) {
+                settings_respond(['error' => $error->getMessage()], 400);
+            }
+        }
+        $update = $db->prepare('UPDATE webhook_settings SET webhook_url = ? WHERE id = 1');
+        $update->execute([$url]);
+        settings_respond(['status' => 'saved', 'enabled' => $url !== '']);
+    }
+
+    if ($action === 'test_webhook') {
+        $url = (string)$db->query(
+            'SELECT webhook_url FROM webhook_settings WHERE id = 1'
+        )->fetchColumn();
+        if ($url === '') {
+            settings_respond(['error' => 'Save a webhook URL before sending a test.'], 400);
+        }
+        try {
+            monitor_send_webhook($url, [
+                'event' => 'test',
+                'host_id' => null,
+                'hostname' => 'InfraWatchtower',
+                'metric_key' => null,
+                'metric' => 'Webhook test',
+                'value' => null,
+                'threshold' => null,
+                'timestamp' => gmdate('Y-m-d\TH:i:s+00:00'),
+            ]);
+        } catch (RuntimeException $error) {
+            settings_respond(['error' => $error->getMessage()], 502);
+        }
+        settings_respond(['status' => 'sent']);
     }
 
     if ($action === 'change_password') {

@@ -112,8 +112,27 @@ function monitor_db(): PDO
             mode TEXT NOT NULL CHECK (mode IN (\'allowlist\', \'blocklist\')),
             countries_json TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS host_alert_thresholds (
+            host_id TEXT NOT NULL,
+            metric_key TEXT NOT NULL,
+            threshold REAL NOT NULL CHECK (threshold >= 1 AND threshold <= 100),
+            PRIMARY KEY (host_id, metric_key)
+        );
+        CREATE TABLE IF NOT EXISTS host_alert_states (
+            host_id TEXT NOT NULL,
+            metric_key TEXT NOT NULL,
+            is_active INTEGER NOT NULL CHECK (is_active IN (0, 1)),
+            last_value REAL NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (host_id, metric_key)
+        );
+        CREATE TABLE IF NOT EXISTS webhook_settings (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            webhook_url TEXT NOT NULL DEFAULT \'\'
+        );
         INSERT OR IGNORE INTO geo_settings (id, mode, countries_json)
-            VALUES (1, \'allowlist\', \'["DE","CH"]\');'
+            VALUES (1, \'allowlist\', \'["DE","CH"]\');
+        INSERT OR IGNORE INTO webhook_settings (id, webhook_url) VALUES (1, \'\');'
     );
 
     $snapshotColumns = $db->query('PRAGMA table_info(snapshots)')->fetchAll(PDO::FETCH_COLUMN, 1);
