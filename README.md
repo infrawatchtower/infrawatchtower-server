@@ -3,7 +3,7 @@
 ![Screenshot](docs/dashboard.png)
 ![Screenshot](docs/firewall.png)
 
-Monitoring for Linux/Windows VMs, Synology NAS, and CrowdSec firewalls. Devices track CPU, RAM, disk usage, cumulative network counters, installed application packages, and—optionally—Docker containers; a separate CrowdSec collector gathers decisions, alerts, and bouncer activity. The collector sends JSON snapshots directly to this server over HTTPS. The server validates and stores metrics and the latest software inventory in SQLite, then displays them through a static HTML/JavaScript dashboard.
+Monitoring for Linux/Windows VMs, Synology NAS, and CrowdSec firewalls. Devices track CPU, RAM, disk usage, cumulative network counters, installed application packages, IP addresses, and—optionally—Docker containers; a separate CrowdSec collector gathers decisions, alerts, and bouncer activity. The collector sends JSON snapshots directly to this server over HTTPS. The server validates and stores metrics and the latest software inventory in SQLite, then displays them through a static HTML/JavaScript dashboard.
 
 ## Docker Compose configuration
 
@@ -62,7 +62,7 @@ When the server-side geo fence is enabled, the public reverse proxy must determi
 
 ### Network map editor
 
-The browser editor supports adding and renaming devices, dragging them on the canvas, connecting or deleting devices, editing connection labels, and saving the map. Map reads and saves use the signed-in website session; there is no separate map-editor token.
+The browser editor supports adding and renaming devices, linking map nodes to reporting collectors, dragging them on the canvas, connecting or deleting devices, editing connection labels, and saving the map. Linked nodes display IP addresses reported by their collector. Map reads and saves use the signed-in website session; there is no separate map-editor token.
 
 ## Configuring the Network Map
 
@@ -76,7 +76,7 @@ Example structure (replace the nodes and connections with your own topology):
     {"id": "router", "label": "Router", "type": "router", "x": 500, "y": 100},
     {"id": "fw", "label": "Firewall", "type": "firewall", "x": 500, "y": 250},
     {"id": "switch", "label": "Switch", "type": "switch", "x": 500, "y": 400},
-    {"id": "server1", "label": "Server 1", "type": "server", "x": 250, "y": 520},
+    {"id": "server1", "label": "Server 1", "type": "server", "host_id": "prod-web-01", "x": 250, "y": 520},
     {"id": "client1", "label": "Client 1", "type": "client", "x": 750, "y": 520}
   ],
   "links": [
@@ -88,7 +88,9 @@ Example structure (replace the nodes and connections with your own topology):
 }
 ```
 
-Supported types: `router`, `switch`, `gateway`, `vpn`, `server`, `firewall`, `client`, `nas`. A maximum of 100 nodes and 250 connections is supported. The map is read via `GET /api.php?endpoint=network-map`; browser saves use authenticated `POST /network-map`. On small screens, the diagram can be scrolled horizontally.
+Supported types: `router`, `switch`, `gateway`, `vpn`, `server`, `firewall`, `client`, `nas`, `access_point`, `modem`, `load_balancer`, `printer`, `iot`, `cloud`, `web_server`, `ftp_server`, and `reverse_proxy`. `host_id` is optional; when set to a collector host ID, the node displays that host's latest reported IP addresses. Collectors report non-loopback, non-link-local IPv4 and IPv6 addresses. The map and reported addresses are stored in the shared SQLite database, so all authenticated sessions see the same saved topology and current IPs. A maximum of 100 nodes and 250 connections is supported. The map is read via `GET /api.php?endpoint=network-map`; browser saves use authenticated `POST /network-map`. On small screens, the diagram can be scrolled horizontally.
+
+The Software table supports filtering across the full inventory, sorting by each column, and pagination (10, 25, 50, or all rows). The Software navigation count shows the number of applications with updates available. The overview highlights stale/offline devices, available software updates, and active CrowdSec decisions.
 
 ## Safety and Operation
 

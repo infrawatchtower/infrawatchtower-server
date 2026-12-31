@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light">
   <title>InfraWatchtower — Infrastructure Monitoring</title>
   <link rel="stylesheet" href="assets/styles.css">
+  <link rel="icon" href="assets/favicon.ico" type="image/x-icon">
   <script src="assets/app.js" defer></script>
 </head>
 <body>
@@ -63,7 +64,7 @@
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-label">MONITORING</div>
       <a class="nav-link active" href="#overview" data-page="overview"><span class="nav-icon">▦</span> Overview</a>
-      <a class="nav-link" href="#devices" data-page="overview"><span class="nav-icon">⌘</span> Devices <span class="nav-count" id="nav-device-count">–</span></a>
+      <a class="nav-link" href="#devices" data-page="devices"><span class="nav-icon">⌘</span> Devices <span class="nav-count" id="nav-device-count">–</span></a>
       <a class="nav-link" href="#firewall" data-page="firewall"><span class="nav-icon">◈</span> Firewall <span class="nav-count" id="nav-firewall-count">–</span></a>
       <a class="nav-link" href="#software" data-page="software"><span class="nav-icon">▤</span> Software <span class="nav-count" id="nav-software-count">–</span></a>
       <a class="nav-link" href="#network-map" data-page="network-map"><span class="nav-icon">⌘</span> Network Map</a>
@@ -115,12 +116,36 @@
           <div class="summary-value" id="container-count">–</div>
           <div class="summary-foot"><span class="text-green" id="container-caption">Running</span><span id="stopped-caption"></span></div>
         </article>
+        <article class="summary-card">
+          <div class="summary-top"><span class="summary-label">DEVICE ALERTS</span><span class="summary-icon icon-red">!</span></div>
+          <div class="summary-value" id="overview-device-alerts">–</div>
+          <div class="summary-foot">Stale or offline devices</div>
+        </article>
+        <article class="summary-card">
+          <div class="summary-top"><span class="summary-label">SOFTWARE UPDATES</span><span class="summary-icon icon-orange">↑</span></div>
+          <div class="summary-value" id="overview-software-updates">–</div>
+          <div class="summary-foot">Applications with updates available</div>
+        </article>
+        <article class="summary-card">
+          <div class="summary-top"><span class="summary-label">FIREWALL DECISIONS</span><span class="summary-icon icon-purple">◈</span></div>
+          <div class="summary-value" id="overview-firewall-decisions">–</div>
+          <div class="summary-foot">Active CrowdSec decisions</div>
+        </article>
       </section>
+      </div>
 
+      <section id="devices-page" hidden>
+        <section class="page-heading">
+          <div>
+            <div class="eyebrow">INFRASTRUCTURE <span>/</span> MONITORING</div>
+            <h1>Devices</h1>
+            <p class="page-subtitle">Live health and resource usage across your monitored systems.</p>
+          </div>
+        </section>
       <section class="devices-section" id="devices">
         <div class="section-heading">
           <div>
-            <h2>All Devices</h2>
+            <h2>Device Metrics</h2>
             <p>Latest known metric per system</p>
           </div>
           <div class="section-tools">
@@ -134,10 +159,10 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>DEVICE</th><th>STATUS</th><th>CPU</th><th>RAM</th><th>STORAGE</th><th>NETWORK (AVG)</th><th>DOCKER</th><th>LAST UPDATE</th></tr>
+              <tr><th>DEVICE</th><th>IP ADDRESS</th><th>STATUS</th><th>CPU</th><th>RAM</th><th>STORAGE</th><th>NETWORK (AVG)</th><th>DOCKER</th><th>LAST UPDATE</th></tr>
             </thead>
             <tbody id="device-rows">
-              <tr><td colspan="8" class="empty-state">Connecting to the monitoring API …</td></tr>
+              <tr><td colspan="9" class="empty-state">Connecting to the monitoring API …</td></tr>
             </tbody>
           </table>
         </div>
@@ -148,7 +173,7 @@
           <span class="legend-note">Status is based on the time of the latest upload.</span>
         </div>
       </section>
-      </div>
+      </section>
 
       <section id="firewall-page" hidden>
         <section class="page-heading">
@@ -234,11 +259,39 @@
           <div class="section-heading">
             <div><h2>Installed Software</h2><p>Application packages, versions, and update availability per device.</p></div>
           </div>
+          <div class="software-tools">
+            <label class="software-search-label" for="software-filter">Filter inventory</label>
+            <input id="software-filter" type="search" placeholder="Search device, package, or version" aria-label="Filter software inventory">
+            <label for="software-status-filter">Status</label>
+            <select id="software-status-filter">
+              <option value="all">All statuses</option>
+              <option value="available">Update available</option>
+              <option value="up_to_date">Up to date</option>
+              <option value="unknown">Unknown</option>
+            </select>
+            <span class="software-results" id="software-results" role="status">0 applications</span>
+          </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>DEVICE</th><th>APPLICATION / PACKAGE</th><th>INSTALLED VERSION</th><th>LATEST AVAILABLE</th><th>UPDATE STATUS</th></tr></thead>
+              <thead><tr>
+                <th scope="col" aria-sort="none"><button class="software-sort" type="button" data-sort="device">DEVICE <span aria-hidden="true">↕</span></button></th>
+                <th scope="col" aria-sort="none"><button class="software-sort" type="button" data-sort="name">APPLICATION / PACKAGE <span aria-hidden="true">↕</span></button></th>
+                <th scope="col" aria-sort="none"><button class="software-sort" type="button" data-sort="version">INSTALLED VERSION <span aria-hidden="true">↕</span></button></th>
+                <th scope="col" aria-sort="none"><button class="software-sort" type="button" data-sort="latest_version">LATEST AVAILABLE <span aria-hidden="true">↕</span></button></th>
+                <th scope="col" aria-sort="none"><button class="software-sort" type="button" data-sort="update_status">UPDATE STATUS <span aria-hidden="true">↕</span></button></th>
+              </tr></thead>
               <tbody id="software-rows"><tr><td colspan="5" class="empty-state">Loading software inventory …</td></tr></tbody>
             </table>
+          </div>
+          <div class="software-pagination">
+            <label for="software-page-size">Items per page</label>
+            <select id="software-page-size">
+              <option value="10">10</option><option value="25">25</option>
+              <option value="50">50</option><option value="all">All</option>
+            </select>
+            <span id="software-page-status" role="status">Page 1 of 1</span>
+            <button class="button button-outline" id="software-page-previous" type="button" disabled>Previous</button>
+            <button class="button button-outline" id="software-page-next" type="button" disabled>Next</button>
           </div>
         </section>
       </section>
@@ -276,9 +329,18 @@
             <span><i class="map-legend-dot firewall"></i>Firewall</span>
             <span><i class="map-legend-dot nas"></i>NAS</span>
             <span><i class="map-legend-dot client"></i>Client</span>
+            <span><i class="map-legend-dot access-point"></i>Access point</span>
+            <span><i class="map-legend-dot modem"></i>Modem</span>
+            <span><i class="map-legend-dot load-balancer"></i>Load balancer</span>
+            <span><i class="map-legend-dot printer"></i>Printer</span>
+            <span><i class="map-legend-dot iot"></i>IoT device</span>
+            <span><i class="map-legend-dot cloud"></i>Cloud/service</span>
+            <span><i class="map-legend-dot web-server"></i>Web server</span>
+            <span><i class="map-legend-dot ftp-server"></i>FTP server</span>
+            <span><i class="map-legend-dot reverse-proxy"></i>Reverse proxy</span>
           </div>
         </section>
-        <p class="map-help">Use the editing tools to add, move, connect, and remove devices. Saving requires an authenticated website session.</p>
+        <p class="map-help">Link map devices to a reporting collector to show its latest IP addresses. Use the editing tools to add, move, connect, and remove devices. Saving requires an authenticated website session.</p>
       </section>
 
       <section id="settings-page" hidden>
@@ -369,12 +431,19 @@
       <h2 id="map-dialog-title">Add device</h2>
       <label for="map-node-label">Device name</label>
       <input id="map-node-label" name="label" maxlength="128" required autocomplete="off">
+      <label for="map-node-host">Reported device</label>
+      <select id="map-node-host"><option value="">Not linked to a collector</option></select>
       <label for="map-node-type">Device type</label>
       <select id="map-node-type" name="type">
         <option value="router">Router</option><option value="switch">Switch</option>
         <option value="gateway">Gateway</option><option value="vpn">VPN</option>
         <option value="server">Server</option><option value="firewall">Firewall</option>
         <option value="client">Client</option><option value="nas">NAS</option>
+        <option value="access_point">Access point</option><option value="modem">Modem</option>
+        <option value="load_balancer">Load balancer</option><option value="printer">Printer</option>
+        <option value="iot">IoT device</option><option value="cloud">Cloud/service</option>
+        <option value="web_server">Web server</option><option value="ftp_server">FTP server</option>
+        <option value="reverse_proxy">Reverse proxy</option>
       </select>
       <div class="map-dialog-actions">
         <button class="button button-outline" id="map-dialog-cancel" type="button">Cancel</button>

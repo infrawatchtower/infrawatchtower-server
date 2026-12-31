@@ -55,6 +55,16 @@ function validate_payload(mixed $payload): string
             throw new RuntimeException("{$field} is missing or invalid.");
         }
     }
+    $ipAddresses = $payload['ip_addresses'] ?? [];
+    if (!is_array($ipAddresses) || !array_is_list($ipAddresses) || count($ipAddresses) > 32) {
+        throw new RuntimeException('ip_addresses must be a list with at most 32 entries.');
+    }
+    foreach ($ipAddresses as $address) {
+        if (!is_string($address) || strlen($address) > 45
+            || filter_var($address, FILTER_VALIDATE_IP) === false) {
+            throw new RuntimeException('Invalid IP address.');
+        }
+    }
     $date = $payload['collected_at'] ?? null;
     if (!is_string($date) || !preg_match('/(?:Z|[+-]\d{2}:\d{2})$/', $date)) {
         throw new RuntimeException('collected_at is missing or has no timezone.');
@@ -158,8 +168,8 @@ function import_snapshot(PDO $db, string $filename, string $raw): bool
             $insert = $db->prepare(
                 'INSERT OR IGNORE INTO firewall_snapshots
                     (host_id, hostname, platform, collected_at, active_decisions, alerts_total,
-                     bouncers_total, decisions_json)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+                     bouncers_total, decisions_json, ip_addresses_json)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
             );
             $insert->execute([
                 $payload['host_id'],
@@ -170,6 +180,7 @@ function import_snapshot(PDO $db, string $filename, string $raw): bool
                 $payload['alerts_total'],
                 $payload['bouncers_total'],
                 json_encode($payload['decisions'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                json_encode($payload['ip_addresses'] ?? [], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
             ]);
             $inserted = $insert->rowCount() === 1;
             $fileInsert = $db->prepare(
@@ -183,8 +194,8 @@ function import_snapshot(PDO $db, string $filename, string $raw): bool
         $insert = $db->prepare(
             'INSERT OR IGNORE INTO snapshots
                 (host_id, hostname, platform, collected_at, cpu_percent, ram_total, ram_used,
-                 ram_percent, net_bytes_sent, net_bytes_recv, docker_available)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                     ram_percent, net_bytes_sent, net_bytes_recv, docker_available, ip_addresses_json)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $insert->execute([
             $payload['host_id'],
@@ -198,6 +209,7 @@ function import_snapshot(PDO $db, string $filename, string $raw): bool
             (int)$payload['net_bytes_sent'],
             (int)$payload['net_bytes_recv'],
             (int)$payload['docker_available'],
+            json_encode($payload['ip_addresses'] ?? [], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
         ]);
         $inserted = $insert->rowCount() === 1;
         if ($inserted) {

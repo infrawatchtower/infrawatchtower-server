@@ -11,6 +11,12 @@
   const expandedDiskDevices = new Set();
   let firewalls = [];
   let softwareDevices = [];
+  let softwarePackages = [];
+  let softwarePage = 1;
+  let softwareSort = { key: "device", direction: "asc" };
+  let softwareUpdates = 0;
+  let softwareDataLoaded = false;
+  let firewallDataLoaded = false;
   let networkMapLoaded = false;
   let networkMap = { nodes: [], links: [] };
   let mapDirty = false;
@@ -37,7 +43,16 @@
     server: ["Server", "▣"],
     firewall: ["Firewall", "◈"],
     client: ["Client", "●"],
-    nas: ["NAS", "▤"]
+    nas: ["NAS", "▤"],
+    access_point: ["Access point", "⌁"],
+    modem: ["Modem", "◉"],
+    load_balancer: ["Load balancer", "⇄"],
+    printer: ["Printer", "▤"],
+    iot: ["IoT device", "◉"],
+    cloud: ["Cloud/service", "☁"],
+    web_server: ["Web server", "▣"],
+    ftp_server: ["FTP server", "↔"],
+    reverse_proxy: ["Reverse proxy", "⇄"]
   };
   const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
 
@@ -106,10 +121,17 @@
     const networkCell = network
       ? `<div class="network-value">↓ ${escapeHtml(formatBytes(network.rx_bytes_per_second))}/s</div><div class="network-sub">↑ ${escapeHtml(formatBytes(network.tx_bytes_per_second))}/s</div>`
       : '<span class="docker-none" title="At least two data points are required for throughput">Waiting for metrics</span>';
+    const ipAddresses = Array.isArray(device.ip_addresses)
+      ? device.ip_addresses.filter((address) => typeof address === "string")
+      : [];
+    const ipCell = ipAddresses.length
+      ? `<div class="device-ip-list">${ipAddresses.map((address) => `<span class="device-ip" title="${escapeHtml(address)}">${escapeHtml(address)}</span>`).join("")}</div>`
+      : '<span class="docker-none">Not reported</span>';
     const kind = /synology|ds|disk|nas/i.test(`${device.platform} ${device.hostname}`) ? "nas" : "";
     const icon = kind ? "▤" : "▣";
     return `<tr>
       <td><div class="device-name"><span class="device-icon ${kind}">${icon}</span><div><div class="device-title">${escapeHtml(device.hostname)}</div><div class="device-meta">${escapeHtml(device.platform || "Unknown platform")}</div></div></div></td>
+      <td>${ipCell}</td>
       <td><span class="status-pill ${statusClass}"><i></i>${status}</span></td>
       <td>${renderMetric(device.cpu_percent)}</td>
       <td>${renderMetric(device.ram_percent, device.ram_used, device.ram_total)}</td>
@@ -122,10 +144,10 @@
   function render() {
     const query = elements.search.value.trim().toLocaleLowerCase("en");
     const filtered = devices.filter((device) =>
-      `${device.hostname} ${device.platform}`.toLocaleLowerCase("en").includes(query));
+      `${device.hostname} ${device.platform} ${(Array.isArray(device.ip_addresses) ? device.ip_addresses : []).join(" ")}`.toLocaleLowerCase("en").includes(query));
     document.getElementById("device-total").textContent = `${filtered.length} ${filtered.length === 1 ? "device" : "devices"}`;
     if (!filtered.length) {
-      elements.rows.innerHTML = `<tr><td colspan="8" class="empty-state">${devices.length ? "No matching devices found." : "No metrics available yet. Check the collector upload and server logs."}</td></tr>`;
+      elements.rows.innerHTML = `<tr><td colspan="9" class="empty-state">${devices.length ? "No matching devices found." : "No metrics available yet. Check the collector upload and server logs."}</td></tr>`;
       return;
     }
     elements.rows.innerHTML = filtered.map(renderDevice).join("");
@@ -150,11 +172,24 @@
     document.getElementById("container-caption").textContent = "Running";
     document.getElementById("stopped-caption").textContent = stopped ? `· ${stopped} stopped` : "";
     document.getElementById("nav-device-count").textContent = devices.length;
+    updateOverviewHighlights();
     render();
+    if (networkMapLoaded && !mapDirty) renderNetworkMap(networkMap);
+  }
+
+  function updateOverviewHighlights() {
+    document.getElementById("overview-device-alerts").textContent =
+      devices.filter((device) => deviceStatus(device)[0] !== "Online").length;
+    document.getElementById("overview-software-updates").textContent =
+      softwareDataLoaded ? softwareUpdates : "–";
+    document.getElementById("overview-firewall-decisions").textContent = firewallDataLoaded
+      ? firewalls.reduce((sum, firewall) => sum + (Number(firewall.active_decisions) || 0), 0)
+      : "–";
   }
 
   function renderFirewall(data) {
     firewalls = Array.isArray(data.firewalls) ? data.firewalls : [];
+    firewallDataLoaded = true;
     document.getElementById("nav-firewall-count").textContent = firewalls.length;
     const decisions = firewalls.reduce((sum, firewall) => sum + (Number(firewall.active_decisions) || 0), 0);
     const alerts = firewalls.reduce((sum, firewall) => sum + (Number(firewall.alerts_total) || 0), 0);
@@ -163,6 +198,8 @@
     document.getElementById("firewall-alerts").textContent = alerts;
     document.getElementById("firewall-bouncers").textContent = bouncers;
     document.getElementById("firewall-host-total").textContent = `${firewalls.length} ${firewalls.length === 1 ? "Host" : "Hosts"}`;
+    updateOverviewHighlights();
+    if (networkMapLoaded && !mapDirty) renderNetworkMap(networkMap);
     const rows = document.getElementById("firewall-rows");
     const decisionRows = document.getElementById("decision-rows");
     if (!firewalls.length) {
@@ -193,44 +230,75 @@
 
   function renderSoftware(data) {
     softwareDevices = Array.isArray(data.devices) ? data.devices : [];
-    const packages = softwareDevices.flatMap((device) =>
+    softwareDataLoaded = true;
+    softwarePackages = softwareDevices.flatMap((device) =>
       (Array.isArray(device.software) ? device.software : []).map((item) => ({ ...item, device })));
-    const updates = packages.filter((item) => item.update_status === "available").length;
+    softwareUpdates = softwarePackages.filter((item) => item.update_status === "available").length;
     const checkedDevices = softwareDevices.filter((device) => device.scan_status === "checked").length;
     const reportingDevices = softwareDevices.filter((device) =>
       device.scan_status !== "unsupported" && device.scan_status !== "unavailable").length;
-    document.getElementById("software-total").textContent = packages.length;
-    document.getElementById("software-updates").textContent = updates;
+    document.getElementById("software-total").textContent = softwarePackages.length;
+    document.getElementById("software-updates").textContent = softwareUpdates;
     document.getElementById("software-devices").textContent = reportingDevices;
     document.getElementById("software-checks").textContent = checkedDevices;
-    document.getElementById("nav-software-count").textContent = packages.length;
+    document.getElementById("nav-software-count").textContent = softwareUpdates;
+    updateOverviewHighlights();
+    renderSoftwareTable();
+  }
 
+  function renderSoftwareTable() {
     const rows = document.getElementById("software-rows");
-    if (!softwareDevices.length) {
-      rows.innerHTML = '<tr><td colspan="5" class="empty-state">No software inventory has been received yet.</td></tr>';
-      return;
-    }
-    if (!packages.length) {
-      rows.innerHTML = softwareDevices.map((device) => {
-        const note = device.scan_status === "unsupported"
-          ? "Package inventory is not supported on this device."
-          : device.scan_status === "unavailable"
-            ? "Software inventory could not be read."
-            : "No matching application packages found.";
-        return `<tr><td>${escapeHtml(device.hostname)}</td><td colspan="4" class="software-note">${note}</td></tr>`;
-      }).join("");
-      return;
-    }
-    const emptyDeviceRows = softwareDevices.filter((device) =>
-      !Array.isArray(device.software) || !device.software.length).map((device) => {
-      const note = device.scan_status === "unsupported"
-        ? "Package inventory is not supported on this device."
-        : device.scan_status === "unavailable"
-          ? "Software inventory could not be read."
-          : "No matching application packages found.";
-      return `<tr><td>${escapeHtml(device.hostname)}</td><td colspan="4" class="software-note">${note}</td></tr>`;
+    const query = document.getElementById("software-filter").value.trim().toLocaleLowerCase("en");
+    const status = document.getElementById("software-status-filter").value;
+    const filtered = softwarePackages.filter(({ device, ...item }) => {
+      const matchesStatus = status === "all" || item.update_status === status;
+      const matchesQuery = !query || [
+        device.hostname, device.platform, item.name, item.version, item.latest_version, item.update_status
+      ].some((value) => String(value ?? "").toLocaleLowerCase("en").includes(query));
+      return matchesStatus && matchesQuery;
     });
-    rows.innerHTML = [...emptyDeviceRows, ...packages.map(({ device, ...item }) => {
+    const direction = softwareSort.direction === "asc" ? 1 : -1;
+    filtered.sort((left, right) => {
+      const leftValue = softwareSort.key === "device" ? left.device.hostname : left[softwareSort.key];
+      const rightValue = softwareSort.key === "device" ? right.device.hostname : right[softwareSort.key];
+      return String(leftValue ?? "").localeCompare(String(rightValue ?? ""), "en", {
+        numeric: true,
+        sensitivity: "base"
+      }) * direction;
+    });
+    const pageSizeValue = document.getElementById("software-page-size").value;
+    const pageSize = pageSizeValue === "all" ? Math.max(filtered.length, 1) : Number(pageSizeValue);
+    const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+    softwarePage = Math.min(softwarePage, pageCount);
+    const start = (softwarePage - 1) * pageSize;
+    const pageItems = filtered.slice(start, start + pageSize);
+    const rangeStart = filtered.length ? start + 1 : 0;
+    const rangeEnd = Math.min(start + pageItems.length, filtered.length);
+    document.getElementById("software-results").textContent =
+      `${rangeStart}–${rangeEnd} of ${filtered.length} ${filtered.length === 1 ? "application" : "applications"}`;
+    document.getElementById("software-page-status").textContent = `Page ${softwarePage} of ${pageCount}`;
+    document.getElementById("software-page-previous").disabled = softwarePage <= 1;
+    document.getElementById("software-page-next").disabled = softwarePage >= pageCount;
+    document.querySelectorAll(".software-sort").forEach((button) => {
+      const header = button.closest("th");
+      const active = button.dataset.sort === softwareSort.key;
+      header.setAttribute("aria-sort", active
+        ? softwareSort.direction === "asc" ? "ascending" : "descending"
+        : "none");
+      button.querySelector("span").textContent = active
+        ? softwareSort.direction === "asc" ? "↑" : "↓"
+        : "↕";
+    });
+    if (!filtered.length) {
+      const message = softwarePackages.length
+        ? "No applications match these filters."
+        : softwareDevices.length
+          ? "No applications are present in the reported inventory."
+          : "No software inventory has been received yet.";
+      rows.innerHTML = `<tr><td colspan="5" class="empty-state">${message}</td></tr>`;
+      return;
+    }
+    rows.innerHTML = pageItems.map(({ device, ...item }) => {
       const state = item.update_status === "available"
         ? '<span class="software-update available">Update available</span>'
         : item.update_status === "up_to_date"
@@ -243,7 +311,7 @@
         <td class="software-version">${escapeHtml(item.latest_version || "–")}</td>
         <td>${state}</td>
       </tr>`;
-    })].join("");
+    }).join("");
   }
 
   async function refreshSoftware(showMessage = false) {
@@ -331,11 +399,27 @@
       const x = Number(node.x);
       const y = Number(node.y);
       const selected = selectedMapNode === node.id ? " selected" : "";
-      return `<g class="map-node ${node.type}${selected}" data-node-id="${escapeHtml(node.id)}" tabindex="0" role="button" aria-label="${escapeHtml(`${node.label}, ${typeLabel}`)}">
-        <rect x="${x - 90}" y="${y - 34}" width="180" height="68" rx="12"></rect>
-        <text class="map-node-icon" x="${x - 68}" y="${y + 6}">${icon}</text>
-        <text class="map-node-label" x="${x - 48}" y="${y - 2}">${escapeHtml(node.label)}</text>
-        <text class="map-node-type" x="${x - 48}" y="${y + 17}">${typeLabel}</text>
+      const device = devices.find((item) => item.host_id === node.host_id)
+        || firewalls.find((item) => item.host_id === node.host_id);
+      const addresses = Array.isArray(device?.ip_addresses) ? device.ip_addresses : [];
+      const fullAddressLabel = addresses.length ? addresses.join(" · ") : node.host_id ? "IP not reported" : "No collector linked";
+      const addressLabel = fullAddressLabel.length > 24
+        ? `${fullAddressLabel.slice(0, 21)}…`
+        : fullAddressLabel;
+      const displayLabel = node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label;
+      const status = device ? `<circle class="map-node-status ${deviceStatus(device)[1]}" cx="${x + 77}" cy="${y - 28}" r="4"></circle>` : "";
+      const nodeLabel = `${node.label}, ${typeLabel}${addresses.length ? `, ${addresses.join(", ")}` : ""}`;
+      return `<g class="map-node ${node.type}${selected}" data-node-id="${escapeHtml(node.id)}" tabindex="0" role="button" aria-label="${escapeHtml(nodeLabel)}">
+        <title>${escapeHtml(nodeLabel)}</title>
+        <rect class="map-node-card" x="${x - 92}" y="${y - 42}" width="184" height="84" rx="11"></rect>
+        <rect class="map-node-accent" x="${x - 92}" y="${y - 30}" width="3" height="60" rx="1.5"></rect>
+        <circle class="map-node-icon-bg" cx="${x - 70}" cy="${y - 17}" r="11"></circle>
+        <text class="map-node-icon" x="${x - 70}" y="${y - 13}">${icon}</text>
+        <text class="map-node-label" x="${x - 51}" y="${y - 18}">${escapeHtml(displayLabel)}</text>
+        <text class="map-node-type" x="${x - 51}" y="${y - 3}">${typeLabel}</text>
+        <rect class="map-node-address-bg" x="${x - 51}" y="${y + 7}" width="126" height="19" rx="4"></rect>
+        <text class="map-node-address" x="${x - 45}" y="${y + 20}">${escapeHtml(addressLabel)}</text>
+        ${status}
       </g>`;
     }).join("");
     document.getElementById("network-map-content").innerHTML =
@@ -643,6 +727,11 @@
     document.getElementById("map-dialog-title").textContent = node ? "Edit device" : "Add device";
     document.getElementById("map-dialog-save").textContent = node ? "Save device" : "Add device";
     document.getElementById("map-node-label").value = node ? node.label : "";
+    const hostSelect = document.getElementById("map-node-host");
+    hostSelect.innerHTML = '<option value="">Not linked to a collector</option>' + [...devices, ...firewalls].map((device) =>
+      `<option value="${escapeHtml(device.host_id)}">${escapeHtml(`${device.hostname} (${device.host_id})`)}</option>`
+    ).join("");
+    hostSelect.value = node?.host_id || "";
     document.getElementById("map-node-type").value = node ? node.type : "server";
     document.getElementById("map-node-dialog").showModal();
     document.getElementById("map-node-label").focus();
@@ -823,12 +912,14 @@
     event.preventDefault();
     const label = document.getElementById("map-node-label").value.trim();
     const type = document.getElementById("map-node-type").value;
+    const hostId = document.getElementById("map-node-host").value || null;
     if (!label) return;
     if (mapEditNodeId) {
       const node = networkMap.nodes.find((item) => item.id === mapEditNodeId);
       if (node) {
         node.label = label;
         node.type = type;
+        node.host_id = hostId;
       }
     } else {
       const id = `node-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -837,6 +928,7 @@
         id,
         label,
         type,
+        host_id: hostId,
         x: 180 + (position % 4) * 210,
         y: 120 + (Math.floor(position / 4) % 3) * 170
       });
@@ -896,7 +988,7 @@
       if (showMessage) showToast("Monitoring data updated.");
     } catch (error) {
       if (dashboardStarted) {
-        if (!devices.length) elements.rows.innerHTML = '<tr><td colspan="8" class="empty-state">Monitoring API unavailable. Check the server logs and collector upload configuration.</td></tr>';
+        if (!devices.length) elements.rows.innerHTML = '<tr><td colspan="9" class="empty-state">Monitoring API unavailable. Check the server logs and collector upload configuration.</td></tr>';
         showToast(`Could not load data: ${error.message}`, true);
       }
     } finally {
@@ -908,17 +1000,18 @@
     await refreshSoftware(showMessage);
   }
 
-  function activatePage(page, href, scroll = true) {
+  function activatePage(page, scroll = true) {
     document.getElementById("overview-page").hidden = page !== "overview";
+    document.getElementById("devices-page").hidden = page !== "devices";
     document.getElementById("firewall-page").hidden = page !== "firewall";
     document.getElementById("software-page").hidden = page !== "software";
     document.getElementById("network-map-page").hidden = page !== "network-map";
     document.getElementById("settings-page").hidden = page !== "settings";
-    const activeHref = href === "#devices" ? "#devices"
+    const activeHref = page === "devices" ? "#devices"
       : page === "firewall" ? "#firewall"
         : page === "software" ? "#software"
-        : page === "network-map" ? "#network-map"
-          : page === "settings" ? "#settings" : "#overview";
+          : page === "network-map" ? "#network-map"
+            : page === "settings" ? "#settings" : "#overview";
     const activeLink = document.querySelector(`.nav-link[data-page="${page}"][href="${activeHref}"]`);
     document.querySelectorAll(".nav-link[data-page]").forEach((item) => {
       item.classList.toggle("active", item === activeLink);
@@ -926,11 +1019,7 @@
     if (page === "network-map" && !networkMapLoaded) refreshNetworkMap();
     if (page === "settings") loadSettings();
     if (!scroll) return;
-    if (page === "overview" && activeHref === "#devices") {
-      document.getElementById("devices").scrollIntoView({ behavior: "smooth" });
-    } else {
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function navigate(event) {
@@ -938,7 +1027,7 @@
     if (!link) return;
     event.preventDefault();
     const href = link.getAttribute("href");
-    activatePage(link.dataset.page, href);
+    activatePage(link.dataset.page);
     window.history.pushState(null, "", href);
     closeMobileNav();
   }
@@ -963,7 +1052,8 @@
     if (event.key === "Escape") closeMobileNav();
   });
   function pageFromHash(href) {
-    return href === "#firewall" ? "firewall"
+    return href === "#devices" ? "devices"
+      : href === "#firewall" ? "firewall"
       : href === "#software" ? "software"
         : href === "#network-map" ? "network-map"
           : href === "#settings" ? "settings" : "overview";
@@ -988,12 +1078,43 @@
     });
     window.addEventListener("popstate", () => {
       const href = window.location.hash;
-      activatePage(pageFromHash(href), href, false);
+      activatePage(pageFromHash(href), false);
       closeMobileNav();
     });
     const initialHash = window.location.hash;
-    activatePage(pageFromHash(initialHash), initialHash, false);
+    activatePage(pageFromHash(initialHash), false);
     elements.search.addEventListener("input", render);
+    document.getElementById("software-filter").addEventListener("input", () => {
+      softwarePage = 1;
+      renderSoftwareTable();
+    });
+    document.getElementById("software-status-filter").addEventListener("change", () => {
+      softwarePage = 1;
+      renderSoftwareTable();
+    });
+    document.getElementById("software-page-size").addEventListener("change", () => {
+      softwarePage = 1;
+      renderSoftwareTable();
+    });
+    document.querySelectorAll(".software-sort").forEach((button) => {
+      button.addEventListener("click", () => {
+        const key = button.dataset.sort;
+        softwareSort = {
+          key,
+          direction: softwareSort.key === key && softwareSort.direction === "asc" ? "desc" : "asc"
+        };
+        softwarePage = 1;
+        renderSoftwareTable();
+      });
+    });
+    document.getElementById("software-page-previous").addEventListener("click", () => {
+      softwarePage = Math.max(1, softwarePage - 1);
+      renderSoftwareTable();
+    });
+    document.getElementById("software-page-next").addEventListener("click", () => {
+      softwarePage += 1;
+      renderSoftwareTable();
+    });
     document.getElementById("refresh-button").addEventListener("click", () => refresh(true));
     document.getElementById("refresh-button-secondary").addEventListener("click", () => refresh(true));
     setInterval(() => {

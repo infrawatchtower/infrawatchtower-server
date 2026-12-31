@@ -34,6 +34,7 @@ function monitor_db(): PDO
             net_bytes_sent INTEGER NOT NULL,
             net_bytes_recv INTEGER NOT NULL,
             docker_available INTEGER NOT NULL,
+            ip_addresses_json TEXT NOT NULL DEFAULT \'[]\',
             UNIQUE(host_id, collected_at)
         );
         CREATE INDEX IF NOT EXISTS idx_snapshots_host_time
@@ -66,6 +67,7 @@ function monitor_db(): PDO
             alerts_total INTEGER NOT NULL,
             bouncers_total INTEGER NOT NULL,
             decisions_json TEXT NOT NULL,
+            ip_addresses_json TEXT NOT NULL DEFAULT \'[]\',
             UNIQUE(host_id, collected_at)
         );
         CREATE INDEX IF NOT EXISTS idx_firewall_snapshots_host_time
@@ -113,6 +115,42 @@ function monitor_db(): PDO
         INSERT OR IGNORE INTO geo_settings (id, mode, countries_json)
             VALUES (1, \'allowlist\', \'["DE","CH"]\');'
     );
+
+    $snapshotColumns = $db->query('PRAGMA table_info(snapshots)')->fetchAll(PDO::FETCH_COLUMN, 1);
+    if (!in_array('ip_addresses_json', $snapshotColumns, true)) {
+        $db->exec('BEGIN IMMEDIATE');
+        try {
+            $snapshotColumns = $db->query('PRAGMA table_info(snapshots)')->fetchAll(PDO::FETCH_COLUMN, 1);
+            if (!in_array('ip_addresses_json', $snapshotColumns, true)) {
+                $db->exec(
+                    'ALTER TABLE snapshots
+                     ADD COLUMN ip_addresses_json TEXT NOT NULL DEFAULT \'[]\''
+                );
+            }
+            $db->exec('COMMIT');
+        } catch (Throwable $error) {
+            $db->exec('ROLLBACK');
+            throw $error;
+        }
+    }
+
+    $firewallColumns = $db->query('PRAGMA table_info(firewall_snapshots)')->fetchAll(PDO::FETCH_COLUMN, 1);
+    if (!in_array('ip_addresses_json', $firewallColumns, true)) {
+        $db->exec('BEGIN IMMEDIATE');
+        try {
+            $firewallColumns = $db->query('PRAGMA table_info(firewall_snapshots)')->fetchAll(PDO::FETCH_COLUMN, 1);
+            if (!in_array('ip_addresses_json', $firewallColumns, true)) {
+                $db->exec(
+                    'ALTER TABLE firewall_snapshots
+                     ADD COLUMN ip_addresses_json TEXT NOT NULL DEFAULT \'[]\''
+                );
+            }
+            $db->exec('COMMIT');
+        } catch (Throwable $error) {
+            $db->exec('ROLLBACK');
+            throw $error;
+        }
+    }
 
     $geoColumns = $db->query('PRAGMA table_info(geo_settings)')->fetchAll(PDO::FETCH_COLUMN, 1);
     if (!in_array('enabled', $geoColumns, true)) {
@@ -236,6 +274,7 @@ function monitor_load_snapshots(PDO $db, string $hostId, ?string $since = null, 
             'ram_percent' => (float)$row['ram_percent'],
             'net_bytes_sent' => (int)$row['net_bytes_sent'],
             'net_bytes_recv' => (int)$row['net_bytes_recv'],
+            'ip_addresses' => json_decode($row['ip_addresses_json'], true, 512, JSON_THROW_ON_ERROR),
             'docker_available' => (bool)$row['docker_available'],
             'containers_running' => $running,
             'containers_stopped' => count($containerRows) - $running,

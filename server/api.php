@@ -60,7 +60,7 @@ try {
     if ($endpoint === 'firewall') {
         $statement = $db->query(
             'SELECT host_id, hostname, platform, collected_at, active_decisions, alerts_total,
-                    bouncers_total, decisions_json
+                    bouncers_total, decisions_json, ip_addresses_json
              FROM firewall_snapshots
              WHERE (host_id, collected_at) IN (
                  SELECT host_id, MAX(collected_at) FROM firewall_snapshots GROUP BY host_id
@@ -78,6 +78,7 @@ try {
                 'alerts_total' => (int)$row['alerts_total'],
                 'bouncers_total' => (int)$row['bouncers_total'],
                 'decisions' => $decisions,
+                'ip_addresses' => json_decode($row['ip_addresses_json'], true, 512, JSON_THROW_ON_ERROR),
             ];
         }, $statement->fetchAll());
         respond(['firewalls' => $firewalls, 'generated_at' => gmdate('Y-m-d\TH:i:s+00:00')]);
